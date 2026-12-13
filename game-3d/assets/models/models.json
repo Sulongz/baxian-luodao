@@ -1,0 +1,10 @@
+{
+  "lvdongbin":   { "file": "lvdongbin.glb",   "v": 2, "rotateY": 0 },
+  "tieguaili":   { "file": "tieguaili.glb",   "v": 2, "rotateY": 0 },
+  "hanzhongli":  { "file": "hanzhongli.glb",  "v": 2, "rotateY": 0 },
+  "zhangguolao": { "file": "zhangguolao.glb", "v": 2, "rotateY": 0 },
+  "hexiangu":    { "file": "hexiangu.glb",    "v": 2, "rotateY": 0 },
+  "lancaihe":    { "file": "lancaihe.glb",    "v": 2, "rotateY": 0 },
+  "hanxiangzi":  { "file": "hanxiangzi.glb",  "v": 2, "rotateY": 0 },
+  "caoguojiu":   { "file": "caoguojiu.glb",   "v": 2, "rotateY": 0 }
+}

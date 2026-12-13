@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#9cc}</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script></head>
+<body><script type="module">
+import * as THREE from "three"; import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.appendChild(r.domElement);
+r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true;
+const s = new THREE.Scene(); s.background = new THREE.Color(0xa8cfe0);
+s.add(new THREE.HemisphereLight(0xcfe6ff, 0xc9b38a, 1.1)); const sun = new THREE.DirectionalLight(0xfff1d6, 2.4); sun.position.set(10, 20, 12); sun.castShadow = true; sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera, {left:-25,right:25,top:25,bottom:-25}); s.add(sun);
+const g = new THREE.Mesh(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI/2), new THREE.MeshStandardMaterial({ color: 0xb8a878 })); g.receiveShadow = true; s.add(g);
+const cam = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
+const q = new URLSearchParams(location.search); const view = q.get("v") || "trees";
+const L = new GLTFLoader(); const files = ["trees", "plants", "rocks", "props"];
+const res = {}; for (const f of files) res[f] = await L.loadAsync("../assets/models/env/" + f + ".glb");
+const groups = { trees: [["pine_a_trunk","pine_a_leaves"],["pine_b_trunk","pine_b_leaves"],["pine_c_trunk","pine_c_leaves"],["palm_trunk","palm_leaves"],["stump_side","stump_top"]],
+  plants: [["bush_a"],["bush_b"],["grass_a"],["grass_b"],["fern"]], rocks: [["rock_a"],["rock_b"],["rock_c"],["rock_moss"],["pebbles"],["camp_stones"]], props: [["wreck","wreck_rope"],["driftwood_a"],["driftwood_b"],["camp_logs"],["twigs"]] };
+const all = {}; for (const f of files) res[f].scene.traverse(o => { if (o.isMesh) { all[o.name] = o; o.castShadow = o.receiveShadow = true; } });
+const sp = { trees: 6, plants: 2, rocks: 2.6, props: 5 }[view];
+groups[view].forEach((names, i) => { for (const n of names) { const m = all[n].clone(); m.position.x = (i - (groups[view].length - 1) / 2) * sp; s.add(m); } });
+const d = { trees: [0, 6, 30, 0, 5, 0], plants: [0, 3, 9, 0, 0.4, 0], rocks: [0, 3, 10, 0, 0.4, 0], props: [0, 5, 16, 0, 0.5, 0] }[view];
+cam.position.set(d[0], d[1], d[2]); cam.lookAt(d[3], d[4], d[5]);
+r.render(s, cam); window.__done = true;
+</script></body></html>

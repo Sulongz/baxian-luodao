@@ -1,0 +1,7 @@
+publish/last_publish.json
+publish/last_finalize.json
+.DS_Store
+__pycache__/
+*.blend
+*.blend1
+game-3d/dist/

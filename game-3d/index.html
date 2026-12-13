@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#14202b">
+<title>八仙落岛 · 立体版</title>
+<link rel="icon" href="assets/ui/favicon.png">
+<link rel="apple-touch-icon" href="assets/ui/apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="loading" class="screen show"><div class="seal">八仙落岛</div><div class="loadbar"><i></i></div><p id="loadMsg">正在搭小岛……</p></div>
+
+<div id="title" class="screen">
+  <div class="title-box">
+    <div class="cloudline"></div>
+    <div class="seal big">八仙落岛</div>
+    <p class="sub">神力被贬，飘落荒岛。<br>拾柴生火、搭棚盖屋，在海边安个家。</p>
+    <div class="feat"><span>海滩</span><span>溪谷</span><span>密林</span><span>桃林</span><span>竹海</span><span>礁石岸</span><span>山洞</span><span>山腰</span></div>
+    <div class="btns">
+      <button id="btnNew" class="btn primary">开始新游戏</button>
+      <button id="btnCont" class="btn" hidden>继续上次</button>
+    </div>
+    <div class="qrow">画质：
+      <button class="qbtn" data-q="low">流畅</button><button class="qbtn" data-q="medium">均衡</button><button class="qbtn" data-q="high">精细</button>
+    </div>
+    <p class="tiny">立体版 · 一整座大岛随便走：南边海滩、北边溪谷密林、东边礁石、中间大山</p>
+  </div>
+</div>
+
+<div id="select" class="screen">
+  <div class="sel-head">选一位仙人登岛</div>
+  <div class="sel-side">
+  <div id="cards" class="cards"></div>
+  <div class="sel-info">
+    <div class="sel-name"><b id="selName"></b><span id="selTitle"></span></div>
+    <div id="selTrait" class="sel-trait"></div>
+    <div id="selItem" class="sel-item"></div>
+    <button id="btnGo" class="btn primary">登 岛</button>
+  </div>
+  </div>
+</div>
+
+<div id="story" class="screen"><div class="scroll"><p id="storyText"></p></div><span class="skip">点一下继续</span></div>
+
+<div id="hud" hidden>
+  <div class="stats">
+    <div class="stat"><i>饱</i><div class="bar"><b id="barH"></b></div></div>
+    <div class="stat"><i>渴</i><div class="bar"><b id="barT"></b></div></div>
+    <div class="stat"><i>力</i><div class="bar"><b id="barS"></b></div></div>
+  </div>
+  <div class="topright">
+    <div class="clock"><span id="dayTxt">第1天</span> <span id="timeTxt">07:00</span></div>
+    <button id="btnSound" class="ibtn" title="总声音">声</button>
+    <button id="btnMusic" class="ibtn" title="国风背景乐">乐</button>
+    <button id="btnQ" class="ibtn" title="画质">质</button>
+  </div>
+  <div id="zoneTag" class="zone-tag"></div>
+  <div id="goal" class="goal"></div>
+  <button id="miniWrap" class="miniwrap" title="地图（点开看各区方向）"><canvas id="miniMap" width="140" height="140"></canvas><span>地图</span></button>
+  <div id="targetArrow" class="tarrow" hidden><i>▲</i><span></span></div>
+  <div id="joy" class="joy" hidden aria-label="移动摇杆"><div class="joy-base"><div class="joy-knob"></div></div></div>
+  <div id="keyBar" class="keybar"><span><b>WASD</b> 移动</span><span><b>E</b> 采集/互动</span><span><b>J</b> 三连挥砍</span><span><b>F</b> 法宝</span><span><b>B</b> 行囊</span><span><b>M</b> 地图</span></div>
+  <div class="bottomright">
+    <button id="btnAct" class="btn act" hidden></button>
+    <button id="btnAct2" class="btn act" hidden></button>
+    <button id="btnUse" class="usebtn" hidden title="采集 / 生火">采</button>
+    <button id="btnSlash" class="slashbtn" hidden title="挥砍攻击（快捷键 J）">斩</button>
+    <button id="btnRelic" class="relicbtn" hidden title="施展觉醒法宝（快捷键 F）"><span id="relicGlyph">剑</span><em id="relicCd"></em></button>
+    <button id="btnBag" class="bagbtn"><span>囊</span><em id="bagCount">0</em></button>
+  </div>
+</div>
+
+<div id="labels"></div>
+<div id="fly"></div>
+<div id="toast"></div>
+<div id="bigTag"></div>
+
+<div id="bag" class="panel" hidden>
+  <div class="panel-head"><b>行囊</b><span id="bagWeight"></span><button class="x" data-close="bag">✕</button></div>
+  <div id="bagRelic" class="relic"></div>
+  <div id="bagList" class="baglist"></div>
+  <p class="tiny">单击吃食物/喝清泉，<b>双击物品可丢弃 ×1</b>。生肉、鱼、蟹要在篝火边烤熟吃，兽皮可缝制皮毛大衣。</p>
+</div>
+
+<div id="bigmap" class="panel bigmap" hidden>
+  <div class="panel-head"><b>小岛地图</b><span>点一个地方，会有金色光柱指路（不会瞬移哦）</span><button class="x" data-close="bigmap">✕</button></div>
+  <div class="bm-body"><canvas id="bigMapCv" width="420" height="420"></canvas><div id="bigMapList" class="zlist"></div></div>
+</div>
+
+<div id="victory" hidden>
+  <div id="vicPetals" class="petals"></div>
+  <div class="vic-card">
+    <div class="vic-seal">安家</div>
+    <h2>小木屋盖好啦！</h2>
+    <p>八仙在荒岛上有了自己的家。<br>海风暖暖的，篝火噼啪响，今晚可以睡个好觉了。</p>
+    <p id="vicStats" class="vic-stats"></p>
+    <button id="btnVicOk" class="btn primary">继续探索小岛</button>
+  </div>
+</div>
+
+<div id="help" class="panel help" hidden>
+  <div class="panel-head"><b>怎么玩</b><button class="x" data-close="help">✕</button></div>
+  <ul>
+    <li class="only-touch"><b>走路</b>：左下角摇杆，往哪推就往哪走，推到底是跑，松手就停。也可以点地面走过去。</li>
+    <li class="only-touch"><b>看四周</b>：右手在画面上拖动（可以和摇杆一起用）。</li>
+    <li class="only-touch"><b>采集</b>：走到发光的东西旁边，右下「采」键亮了就按；也可以直接点发光的东西。</li>
+    <li class="only-desk"><b>走路</b>：W A S D 或方向键（A/D 转身），Shift 跑；也可以点地面走过去，按住地面会一直跟着走。</li>
+    <li class="only-desk"><b>看四周</b>：按住鼠标拖动；滚轮拉近拉远。</li>
+    <li class="only-desk"><b>采集</b>：点发光的东西，走近会自己采；或按 E / 空格采最近的。</li>
+    <li><b>目标</b>：左上角写着下一步做什么。先生篝火（枯枝×4、碎石×2），再搭简易棚，最后盖木屋。</li>
+    <li><b>盖房</b>：营地旁有木桩围着的空地，带材料过去点「盖」，可以分几次放材料。</li>
+    <li><b>地图</b>：点右上角的小地图，看各个地方在哪个方向。</li>
+    <li><b>法宝觉醒</b>：盖好木屋后点亮门前的「仙灯」彩蛋，吕洞宾的神剑与各位神仙法宝即可觉醒，按 F 或点右下角法宝键施展！</li>
+  </ul>
+  <button class="btn primary" data-close="help">知道了</button>
+</div>
+
+<div id="fade"></div>
+<noscript>需要打开 JavaScript 才能玩。</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

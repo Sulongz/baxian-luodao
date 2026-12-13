@@ -1,0 +1,19 @@
+final_url: https://www.douyin.com/video/7694649010870652187
+author: AI充电官
+author_profile: https://www.douyin.com/user/MS4wLjABAAAArL73NF627QB7dRZKaCcnTBJNeIhkFsQofyUmhAbbHac
+author_stats_visible: 粉丝1848 获赞15.3K
+title: Codex+Claude 0基础用AI做游戏
+description: 最近随着GPT6和Opus5.5这两个新模型的爆火，越来越多的完全不会游戏开发的人依靠AI做出了一些很惊艳的游戏，甚至有人已经实现了盈利。 这期视频就来从头到尾讲一下我用AI开发游戏的一个完整的流程从游戏构思，技术选型的区别，到人物模型的设计。再到skill的推荐看完这期视频相信你也能够一个人独立开发一个完整的游戏 #AI游戏 #vibecoding #游戏 #Opus #游戏制作
+publish_time: 2026-10-09 07:48
+duration_on_page: 11:35
+interaction_counts_visible: 4514, 244, 4172, 1064
+interaction_counts_note: These four numbers appeared under the title, left to right, as icon buttons with no text labels. Standard Douyin order on this layout is like (点赞), comment (评论), favorite/collect (收藏), share (分享).
+like_count: 4514
+comment_count: 244
+favorite_count: 4172
+share_count: 1064
+page_title: Codex+Claude 0基础用AI做游戏 最近随着GPT6和Opus5.5这两个新模型的爆火，越来越多的完全不会游戏开发的人依靠AI做出了一些很惊艳的游戏，甚至有人已经实现了盈利。 这期视频就来从头到尾讲一下我用AI开发游戏的一个完整的流程 从游戏构思，技术选型的区别，到人物模型的设计。再到skill的推荐 看完这期视频相信你也能够一个人独立开发一个完整的游戏 #AI游戏 #vibeco - 抖音
+merged_file: /workspace/hub/projects/games/baxian-luodao/research/douyin-ai-game/video.mp4
+merged_ffprobe: Duration 00:11:35.46; video h264 1920x1080 30fps; audio aac HE-AACv2 stereo 44100 Hz
+logged_in: no
+notes: Opened https://www.douyin.com/video/7694649010870652187 first; initial load showed a server error. The share URL https://www.iesdouyin.com/share/video/7694649010870652187/ redirected to the same final URL and the public player loaded without login (a login panel was present for comments, not required to play). Public video and audio streams were captured from media/fetch requests and merged with ffmpeg -c copy.

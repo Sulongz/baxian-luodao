@@ -1,0 +1,18 @@
+{
+  "status": "awaiting_character",
+  "story_flag": "八仙神力被贬，飘落荒岛",
+  "day": 0,
+  "period": "未开局",
+  "weather": "风暴刚歇",
+  "character": null,
+  "location": "海滩",
+  "hunger": 70,
+  "thirst": 55,
+  "stamina": 45,
+  "inventory": {},
+  "storage": {},
+  "buildings": [],
+  "unlocked_areas": ["海滩", "林缘", "礁石岸"],
+  "relic": null,
+  "log": []
+}

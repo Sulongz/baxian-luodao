@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "game-3d", "runtimeExecutable": "python3", "runtimeArgs": ["/Users/Sulongz/66/baxian-luodao/tools/dev_server.py", "8091", "/Users/Sulongz/66/baxian-luodao/game-3d"], "port": 8091 }
+  ]
+}

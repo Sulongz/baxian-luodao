@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0d1a22">
+  <meta name="format-detection" content="telephone=no">
+  <title>八仙落岛</title>
+  <link rel="apple-touch-icon" href="assets/ui/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="assets/ui/favicon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 标题 -->
+    <section id="screen-title" class="screen">
+      <div class="title-bg" id="title-bg" style="background-image:url('assets/bg/opening-shore.webp')"></div>
+      <div class="title-veil"></div>
+      <button type="button" class="sound-fab off" id="title-sound" aria-label="音效开关">音 关</button>
+      <div class="title-content">
+        <div class="seal">仙</div>
+        <h1 class="game-title">八仙落岛</h1>
+        <p class="game-sub">神力被贬 · 荒岛求生</p>
+        <div class="title-actions">
+          <button type="button" class="btn btn-main" id="btn-start">开始求生</button>
+          <button type="button" class="btn btn-ghost" id="btn-continue" hidden>继续求生</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 选人 -->
+    <section id="screen-select" class="screen hidden">
+      <div class="select-head">
+        <h2>择仙登岛</h2>
+        <p>默认吕洞宾。点选一位，带着他的特长求生。</p>
+      </div>
+      <div class="select-grid" id="select-grid"></div>
+      <div class="select-foot">
+        <button type="button" class="btn btn-ghost" id="btn-select-back">返回</button>
+        <button type="button" class="btn btn-main" id="btn-select-go">踏上荒岛</button>
+      </div>
+    </section>
+
+    <!-- 游戏 -->
+    <section id="screen-game" class="screen hidden">
+      <div class="scene" id="scene">
+        <div class="world" id="world">
+          <img class="island-bg" id="island-bg" alt="" src="assets/bg/island.webp">
+          <div class="water-shimmer" id="water-shimmer"></div>
+          <div class="water-shimmer" id="water-shimmer-2"></div>
+          <div class="waves" id="waves">
+            <div class="wave w1"></div>
+            <div class="wave w2"></div>
+            <div class="wave w3"></div>
+          </div>
+          <div class="waves" id="waves-2">
+            <div class="wave w1"></div>
+            <div class="wave w2"></div>
+            <div class="wave w3"></div>
+          </div>
+          <div class="entities" id="entities"></div>
+          <div class="way-flag" id="way-flag" hidden><span></span></div>
+          <div class="actor" id="actor">
+            <div class="actor-shadow"></div>
+            <img id="actor-img" alt="仙人">
+          </div>
+          <div class="node-labs" id="node-labs"></div>
+        </div>
+        <div class="clouds" id="clouds"></div>
+        <div class="light-shafts" id="light-shafts"></div>
+        <div class="time-overlay" id="time-overlay"></div>
+        <div class="storm-dim" id="storm-dim"></div>
+        <div class="vignette"></div>
+        <canvas id="fx-canvas"></canvas>
+        <div class="kbd-hint" id="kbd-hint">电脑：方向键或 W A S D 走路，鼠标点地或点发光点，地图只标方向不传送</div>
+        <div class="toast-wrap" id="toasts"></div>
+      </div>
+
+      <header class="hud" id="hud">
+        <div class="hud-top">
+          <div class="hud-meta">
+            <span class="chip" id="hud-day">第1日</span>
+            <span class="chip" id="hud-period">清晨</span>
+            <span class="chip" id="hud-weather">晴</span>
+            <span class="chip" id="hud-char">吕洞宾</span>
+            <span class="chip" id="hud-loc">海滩</span>
+          </div>
+          <div class="hud-right">
+            <button type="button" class="hud-sound" id="game-sound" aria-label="音效开关">音</button>
+          </div>
+        </div>
+        <div class="hud-bars">
+          <div class="bar-row" id="row-hunger">
+            <span class="lab">饱食</span>
+            <div class="bar-track"><div class="bar-fill hunger" id="bar-hunger"></div></div>
+            <span class="num" id="num-hunger">70</span>
+          </div>
+          <div class="bar-row" id="row-thirst">
+            <span class="lab">口渴</span>
+            <div class="bar-track"><div class="bar-fill thirst" id="bar-thirst"></div></div>
+            <span class="num" id="num-thirst">55</span>
+          </div>
+          <div class="bar-row" id="row-stamina">
+            <span class="lab">体力</span>
+            <div class="bar-track"><div class="bar-fill stamina" id="bar-stamina"></div></div>
+            <span class="num" id="num-stamina">45</span>
+          </div>
+        </div>
+      </header>
+
+      <nav class="dock">
+        <button type="button" class="dock-btn" data-sheet="bag" id="btn-bag"><span class="ico">囊</span>背包</button>
+        <button type="button" class="dock-btn" data-sheet="build" id="btn-build"><span class="ico">筑</span>建造</button>
+        <button type="button" class="dock-btn" data-sheet="rest" id="btn-rest"><span class="ico">憩</span>休息</button>
+        <button type="button" class="dock-btn" data-sheet="place" id="btn-place"><span class="ico">境</span>地图</button>
+      </nav>
+
+      <div class="sheet-backdrop" id="sheet-back"></div>
+
+      <div class="sheet" id="sheet-bag">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">背 包 <button type="button" class="sheet-close" data-close>×</button></div>
+        <div class="sheet-body" id="bag-body"></div>
+      </div>
+      <div class="sheet" id="sheet-build">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">建 造 · 烹 饪 <button type="button" class="sheet-close" data-close>×</button></div>
+        <div class="sheet-body" id="build-body"></div>
+      </div>
+      <div class="sheet" id="sheet-rest">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">休 息 <button type="button" class="sheet-close" data-close>×</button></div>
+        <div class="sheet-body" id="rest-body"></div>
+      </div>
+      <div class="sheet" id="sheet-place">
+        <div class="sheet-handle"></div>
+        <div class="sheet-head">岛 上 地 图 <button type="button" class="sheet-close" data-close>×</button></div>
+        <div class="sheet-body" id="place-body"></div>
+      </div>
+    </section>
+
+    <div class="modal-back" id="modal-back">
+      <div class="modal" id="modal">
+        <h2 id="modal-title"></h2>
+        <p id="modal-text"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="modal-cancel" hidden>取消</button>
+          <button type="button" class="btn btn-main" id="modal-ok">好的</button>
+        </div>
+      </div>
+    </div>
+    <div id="debug-pad"></div>
+  </div>
+
+  <script src="js/content.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/fly-icon.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
