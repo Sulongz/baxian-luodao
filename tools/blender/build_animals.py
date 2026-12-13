@@ -15,6 +15,7 @@ import bmesh
 import math
 import os
 import sys
+import random
 from mathutils import Vector, Euler
 
 argv = sys.argv
@@ -26,15 +27,68 @@ def reset_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def make_mat(name, color, roughness=0.68, metallic=0.0, emission=None, emission_strength=0.0):
+def make_fur_tex(name, base_rgb, alt_rgb, kind="fur", size=256, seed=1):
+    img = bpy.data.images.new(name, width=size, height=size)
+    rng = random.Random(seed)
+    px = [0.0] * (size * size * 4)
+    for y in range(size):
+        for x in range(size):
+            u, v = x / size, y / size
+            if kind == "fur":
+                # 细密手绘毛发丝纹 + 柔和明暗层次
+                streak = math.sin(v * 90.0 + math.sin(u * 24.0) * 2.5) * 0.5 + 0.5
+                macro = math.sin(u * 12.5 + seed) * math.cos(v * 12.5) * 0.5 + 0.5
+                grain = (rng.random() - 0.5) * 0.08
+                k = max(0.0, min(1.0, streak * 0.45 + macro * 0.4 + 0.15 + grain))
+                r = base_rgb[0] * (1 - k * 0.35) + alt_rgb[0] * (k * 0.35)
+                g = base_rgb[1] * (1 - k * 0.35) + alt_rgb[1] * (k * 0.35)
+                b = base_rgb[2] * (1 - k * 0.35) + alt_rgb[2] * (k * 0.35)
+            elif kind == "shell":
+                # 六边形龟甲鳞片纹 + 深色甲缝
+                gx = (u * 5.0) % 1.0 - 0.5
+                gy = (v * 5.0) % 1.0 - 0.5
+                d = max(abs(gx), abs(gy) * 0.866 + abs(gx) * 0.5)
+                seam = 1.0 if d > 0.42 else 0.0
+                ring = math.sin(d * 24.0) * 0.08
+                r = (alt_rgb[0] if seam else base_rgb[0] + ring)
+                g = (alt_rgb[1] if seam else base_rgb[1] + ring)
+                b = (alt_rgb[2] if seam else base_rgb[2] + ring)
+            elif kind == "feather":
+                barb = math.sin(u * 80.0 + v * 40.0) * 0.5 + 0.5
+                layer = math.sin(v * 32.0) * 0.5 + 0.5
+                k = barb * 0.25 + layer * 0.25
+                r = base_rgb[0] * (1 - k * 0.16) + alt_rgb[0] * (k * 0.16)
+                g = base_rgb[1] * (1 - k * 0.16) + alt_rgb[1] * (k * 0.16)
+                b = base_rgb[2] * (1 - k * 0.16) + alt_rgb[2] * (k * 0.16)
+            else:
+                r, g, b = base_rgb
+            idx = (y * size + x) * 4
+            px[idx] = max(0.0, min(1.0, r))
+            px[idx + 1] = max(0.0, min(1.0, g))
+            px[idx + 2] = max(0.0, min(1.0, b))
+            px[idx + 3] = 1.0
+    img.pixels = px
+    img.pack()
+    return img
+
+
+def make_mat(name, color, roughness=0.68, metallic=0.0, emission=None, emission_strength=0.0, tex_kind=None, alt_color=None, seed=1):
     m = bpy.data.materials.new(name=name)
     m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    nt = m.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    if tex_kind is not None:
+        alt = alt_color if alt_color is not None else tuple(min(1.0, c * 1.28) for c in color)
+        img = make_fur_tex(name + "_Tex", color, alt, kind=tex_kind, size=256, seed=seed)
+        tx = nt.nodes.new("ShaderNodeTexImage")
+        tx.image = img
+        nt.links.new(tx.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        bsdf.inputs["Base Color"].default_value = (*color, 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = metallic
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.35
+        bsdf.inputs["Specular IOR Level"].default_value = 0.28
     if emission is not None and "Emission Color" in bsdf.inputs:
         bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
         bsdf.inputs["Emission Strength"].default_value = emission_strength
@@ -118,6 +172,11 @@ def join_and_skin(parts, bones_def, animations, out_path):
         bpy.ops.object.join()
     body = bpy.context.active_object
     body.name = "AnimalMesh"
+    # 自动立方体 UV 投影，让手绘毛发/羽毛/龟甲贴图均匀贴合全身
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.cube_project(cube_size=0.8)
+    bpy.ops.object.mode_set(mode="OBJECT")
 
     # Normalize so feet touch Z=0 and model faces +Y in Blender (which exports to +Z or -Z; we rotate so it faces +Y -> +Z in glTF? Wait: in Blender glTF export +Y Up, Blender -Y is glTF +Z! Let's check!)
     # Let's rotate the whole rig by 180 deg around Z if built facing +Y so that in glTF (+Z forward) it faces +Z cleanly!
@@ -174,6 +233,8 @@ def join_and_skin(parts, bones_def, animations, out_path):
         use_selection=True,
         export_animations=True,
         export_nla_strips=True,
+        export_image_format="JPEG",
+        export_image_quality=88,
         export_apply=False,
     )
     print(f"[animals] Exported {out_path} ({os.path.getsize(out_path) // 1024} KB)", flush=True)
@@ -184,8 +245,8 @@ def join_and_skin(parts, bones_def, animations, out_path):
 # ==============================================================================
 def build_deer():
     reset_scene()
-    m_fur = make_mat("DeerFur", (0.68, 0.42, 0.22), roughness=0.72)
-    m_belly = make_mat("DeerBelly", (0.94, 0.88, 0.78), roughness=0.78)
+    m_fur = make_mat("DeerFur", (0.62, 0.36, 0.17), roughness=0.78, tex_kind="fur", alt_color=(0.82, 0.56, 0.32), seed=11)
+    m_belly = make_mat("DeerBelly", (0.92, 0.86, 0.74), roughness=0.82, tex_kind="fur", alt_color=(0.98, 0.94, 0.86), seed=12)
     m_spot = make_mat("DeerSpot", (0.96, 0.92, 0.84), roughness=0.7)
     m_hoof = make_mat("DeerHoof", (0.18, 0.14, 0.12), roughness=0.45)
     m_antler = make_mat("DeerAntler", (0.82, 0.72, 0.54), roughness=0.55)
@@ -286,8 +347,8 @@ def build_deer():
 # ==============================================================================
 def build_fox():
     reset_scene()
-    m_fur = make_mat("FoxFur", (0.86, 0.36, 0.14), roughness=0.68)
-    m_white = make_mat("FoxWhite", (0.97, 0.94, 0.89), roughness=0.72)
+    m_fur = make_mat("FoxFur", (0.82, 0.32, 0.11), roughness=0.76, tex_kind="fur", alt_color=(0.96, 0.52, 0.22), seed=21)
+    m_white = make_mat("FoxWhite", (0.95, 0.91, 0.84), roughness=0.80, tex_kind="fur", alt_color=(1.0, 0.98, 0.94), seed=22)
     m_dark = make_mat("FoxDark", (0.14, 0.10, 0.09), roughness=0.55)
     m_eye = make_mat("EyeAmber", (0.08, 0.05, 0.03), roughness=0.12)
     m_hi = make_mat("EyeHi", (1.0, 1.0, 1.0), roughness=0.1, emission=(1, 1, 1), emission_strength=0.9)
@@ -346,7 +407,7 @@ def build_fox():
 # ==============================================================================
 def build_rabbit():
     reset_scene()
-    m_fur = make_mat("RabFur", (0.96, 0.94, 0.90), roughness=0.75)
+    m_fur = make_mat("RabFur", (0.94, 0.91, 0.86), roughness=0.82, tex_kind="fur", alt_color=(1.0, 0.98, 0.95), seed=31)
     m_pink = make_mat("RabPink", (0.94, 0.66, 0.70), roughness=0.6)
     m_eye = make_mat("RabEye", (0.28, 0.05, 0.06), roughness=0.12)
     m_hi = make_mat("EyeHi", (1.0, 1.0, 1.0), roughness=0.1, emission=(1, 1, 1), emission_strength=0.9)
@@ -394,8 +455,8 @@ def build_rabbit():
 # ==============================================================================
 def build_crane():
     reset_scene()
-    m_white = make_mat("CraneWhite", (0.97, 0.97, 0.96), roughness=0.65)
-    m_black = make_mat("CraneBlack", (0.10, 0.11, 0.13), roughness=0.55)
+    m_white = make_mat("CraneWhite", (0.95, 0.95, 0.93), roughness=0.70, tex_kind="feather", alt_color=(0.82, 0.86, 0.90), seed=41)
+    m_black = make_mat("CraneBlack", (0.10, 0.11, 0.13), roughness=0.60, tex_kind="feather", alt_color=(0.20, 0.22, 0.26), seed=42)
     m_red = make_mat("CraneCrown", (0.86, 0.14, 0.12), roughness=0.45)
     m_beak = make_mat("CraneBeak", (0.82, 0.68, 0.28), roughness=0.4)
     m_eye = make_mat("EyeDark", (0.04, 0.04, 0.05), roughness=0.1)
@@ -457,8 +518,8 @@ def build_crane():
 # ==============================================================================
 def build_panda():
     reset_scene()
-    m_white = make_mat("PandaWhite", (0.96, 0.95, 0.92), roughness=0.78)
-    m_black = make_mat("PandaBlack", (0.10, 0.10, 0.12), roughness=0.72)
+    m_white = make_mat("PandaWhite", (0.94, 0.92, 0.87), roughness=0.84, tex_kind="fur", alt_color=(0.82, 0.80, 0.74), seed=51)
+    m_black = make_mat("PandaBlack", (0.09, 0.09, 0.11), roughness=0.80, tex_kind="fur", alt_color=(0.18, 0.18, 0.22), seed=52)
     m_hi = make_mat("EyeHi", (1.0, 1.0, 1.0), roughness=0.1, emission=(1, 1, 1), emission_strength=0.9)
 
     parts = []
@@ -510,9 +571,9 @@ def build_panda():
 # ==============================================================================
 def build_turtle():
     reset_scene()
-    m_shell = make_mat("TurtleShell", (0.24, 0.44, 0.28), roughness=0.52)
-    m_rim = make_mat("TurtleRim", (0.76, 0.66, 0.44), roughness=0.6)
-    m_skin = make_mat("TurtleSkin", (0.44, 0.58, 0.36), roughness=0.68)
+    m_shell = make_mat("TurtleShell", (0.20, 0.40, 0.24), roughness=0.58, tex_kind="shell", alt_color=(0.10, 0.18, 0.10), seed=61)
+    m_rim = make_mat("TurtleRim", (0.72, 0.62, 0.40), roughness=0.65, tex_kind="fur", alt_color=(0.56, 0.46, 0.28), seed=62)
+    m_skin = make_mat("TurtleSkin", (0.40, 0.54, 0.32), roughness=0.72, tex_kind="fur", alt_color=(0.28, 0.40, 0.22), seed=63)
     m_eye = make_mat("EyeDark", (0.04, 0.04, 0.05), roughness=0.12)
     m_hi = make_mat("EyeHi", (1.0, 1.0, 1.0), roughness=0.1, emission=(1, 1, 1), emission_strength=0.8)
 

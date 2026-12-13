@@ -77,7 +77,7 @@ export function attachModel(character, id, targetHeight) {
     const actions = {};
     for (const [k, clip] of Object.entries(clips)) {
       const a = mixer.clipAction(clip);
-      if (k === "jump" || k === "pick" || k === "chop") { a.setLoop(k === "chop" ? THREE.LoopRepeat : THREE.LoopOnce); a.clampWhenFinished = true; }
+      if (k === "jump" || k === "pick" || k === "chop" || k === "slash") { a.setLoop(k === "chop" ? THREE.LoopRepeat : THREE.LoopOnce); a.clampWhenFinished = true; }
       actions[k] = a;
     }
     character.model = { holder, mixer, actions, current: null, baseRotateY: holder.rotation.y };
@@ -92,7 +92,8 @@ export function updateModel(character, dt, speed) {
   const A = m.actions;
   let want = "idle";
   const act = character.action?.type;
-  if ((act === "chop" || act === "slash") && A.chop) want = "chop";
+  if (act === "slash" && (A.slash || A.chop)) want = A.slash ? "slash" : "chop";
+  else if (act === "chop" && A.chop) want = "chop";
   else if ((act === "pick" || act === "reach") && A.pick) want = "pick";
   else if (act === "land" && A.jump) want = "jump";
   else if (speed > 3.9 && (A.run || A.walk)) want = A.run ? "run" : "walk";
@@ -101,34 +102,20 @@ export function updateModel(character, dt, speed) {
   if (want && want !== m.current) {
     const next = A[want], prev = A[m.current];
     next.reset(); next.enabled = true; next.setEffectiveWeight(1); next.play();
-    if (prev) prev.crossFadeTo(next, act === "slash" ? 0.08 : 0.25, false);
+    if (prev) prev.crossFadeTo(next, act === "slash" ? 0.06 : 0.25, false);
     m.current = want;
   }
+  if (A.slash && m.current === "slash") A.slash.timeScale = 1.25;
   if (A.chop && m.current === "chop") A.chop.timeScale = act === "slash" ? 2.5 : 1.0;
   if (A.walk && m.current === "walk") A.walk.timeScale = THREE.MathUtils.clamp(speed / 3.0, 0.5, 1.6);
   if (A.run && m.current === "run") A.run.timeScale = THREE.MathUtils.clamp(speed / 5.0, 0.6, 1.4);
-  // 挥砍时的蓄力扭身 → 疾速横斩 → 踏步收招（叠加在 Q 版模型上，打击感更干脆）
+  // 真实骨骼挥砍动作叠加轻微前冲踏步感（不再硬转模型）
   if (act === "slash" && character.action) {
     const k = Math.min(1, character.action.t / character.action.dur);
-    let twist = 0, lean = 0, lunge = 0;
-    if (k < 0.22) {
-      const u = k / 0.22;
-      twist = -0.62 * u; lean = -0.1 * u; lunge = -0.06 * u;
-    } else if (k < 0.58) {
-      const u = (k - 0.22) / 0.36;
-      const e = 1 - Math.pow(1 - u, 3);
-      twist = THREE.MathUtils.lerp(-0.62, 0.78, e);
-      lean = THREE.MathUtils.lerp(-0.1, 0.22, e);
-      lunge = Math.sin(u * Math.PI) * 0.28;
-    } else {
-      const u = (k - 0.58) / 0.42;
-      twist = THREE.MathUtils.lerp(0.78, 0, u);
-      lean = THREE.MathUtils.lerp(0.22, 0, u);
-      lunge = 0;
-    }
-    m.holder.rotation.y = m.baseRotateY + twist;
-    m.holder.rotation.x = lean;
+    const lunge = (k > 0.18 && k < 0.65) ? Math.sin(((k - 0.18) / 0.47) * Math.PI) * 0.24 : 0;
     m.holder.position.z = lunge;
+    m.holder.rotation.y = m.baseRotateY;
+    m.holder.rotation.x = 0;
   } else {
     const k = Math.min(1, dt * 14);
     m.holder.rotation.y += (m.baseRotateY - m.holder.rotation.y) * k;

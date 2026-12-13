@@ -451,7 +451,27 @@ export function buildWorld(scene, quality, seed, env) {
     s.renderOrder = -1; clouds.add(s);
   }
   scene.add(clouds); world.clouds = clouds;
-  world.updaters.push((dt) => { clouds.rotation.y += dt * 0.004; });
+  // 仙山主峰缠绕的流动山腰云雾带（远景仙侠大气层感）
+  const mountMist = new THREE.Group();
+  for (let i = 0; i < 16; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex[i % 3], transparent: true, depthWrite: false, opacity: 0.42 + rnd() * 0.22 }));
+    const a = (i / 16) * Math.PI * 2 + rnd() * 0.3;
+    const r = 34 + rnd() * 24;
+    s.position.set(MOUNT.x + Math.cos(a) * r, 21 + rnd() * 11, MOUNT.z + Math.sin(a) * r);
+    const sc = 36 + rnd() * 26;
+    s.scale.set(sc, sc * 0.36, 1);
+    s.userData = { a, r, sp: 0.015 + rnd() * 0.015, y: s.position.y };
+    mountMist.add(s);
+  }
+  scene.add(mountMist);
+  world.updaters.push((dt, t) => {
+    clouds.rotation.y += dt * 0.004;
+    for (const s of mountMist.children) {
+      const u = s.userData;
+      u.a += dt * u.sp;
+      s.position.set(MOUNT.x + Math.cos(u.a) * u.r, u.y + Math.sin(t * 0.35 + u.r) * 0.8, MOUNT.z + Math.sin(u.a) * u.r);
+    }
+  });
 
   // ---------- 植被（原创 glb 模型，按区域撒） ----------
   const cast = !!Q.shadow;

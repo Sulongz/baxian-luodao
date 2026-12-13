@@ -810,7 +810,55 @@ body = bind(arm)
 tris = sum(len(p.vertices) - 2 for p in body.data.polygons)
 log("parts:", len(PARTS), "tris:", tris, "materials:", len(body.data.materials))
 
+def build_slash_action(arm):
+    """在 66 骨骼上真正 K 帧制作专属骨骼挥砍动作 Slash_1（蓄力抬臂 → 扭腰横斩 → 收招）。"""
+    act = bpy.data.actions.new(name="Slash_1")
+    act.use_fake_user = True
+    arm.animation_data_create()
+    arm.animation_data.action = act
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="POSE")
+    for pb in arm.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (1, 0, 0, 0)
+        pb.location = (0, 0, 0)
+
+    def set_pose(frame, bone_eulers):
+        for bname, degs in bone_eulers.items():
+            pb = arm.pose.bones.get(bname)
+            if not pb:
+                continue
+            q = Euler(tuple(math.radians(a) for a in degs), "XYZ").to_quaternion()
+            pb.rotation_quaternion = q
+            pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+
+    zero = {b: (0, 0, 0) for b in ("spine_01", "spine_02", "spine_03", "head", "clavicle_r", "upperarm_r", "lowerarm_r", "upperarm_l", "lowerarm_l", "thigh_l", "thigh_r")}
+    set_pose(1, zero)
+    # 蓄力：右肩高举后拉，脊柱向右蓄势
+    set_pose(4, {
+        "spine_01": (-5, -14, 0), "spine_02": (-5, -16, 0), "spine_03": (0, -12, 0), "head": (0, 28, 0),
+        "clavicle_r": (0, -15, 18), "upperarm_r": (-52, 42, -55), "lowerarm_r": (0, 0, -42),
+        "upperarm_l": (22, -20, 24), "lowerarm_l": (0, 0, 35),
+        "thigh_l": (-10, 0, 0), "thigh_r": (12, 0, 0),
+    })
+    # 横斩爆发：脊柱疾速左拧前倾，右臂由右上斜劈至左下
+    set_pose(9, {
+        "spine_01": (12, 18, 0), "spine_02": (10, 22, 0), "spine_03": (6, 16, 0), "head": (-10, -34, 0),
+        "clavicle_r": (0, 22, -10), "upperarm_r": (48, -58, 68), "lowerarm_r": (0, 0, -14),
+        "upperarm_l": (-28, 25, -28), "lowerarm_l": (0, 0, 22),
+        "thigh_l": (16, 0, 0), "thigh_r": (-18, 0, 0),
+    })
+    # 收招回正
+    set_pose(16, zero)
+    for fc in iter_fcurves(act):
+        for kp in fc.keyframe_points:
+            kp.interpolation = "BEZIER"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return act
+
+
 arm.animation_data_create()
+actions.append(build_slash_action(arm))
 arm.animation_data.action = next(a for a in actions if a.name.startswith("Idle"))
 os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 bpy.ops.object.select_all(action="DESELECT")

@@ -15,6 +15,7 @@ const ALIASES = {
   pick: ["pick", "pickup", "pick_up", "gather", "collect", "interact", "crouch", "kneel"],
   // 按优先级排：先找砍树（Chop_Tree），没有才退到挥砍/攻击类（Attack_Ground_Pound 之类砸地动作排最后）
   chop: ["chop_tree", "chop", "axe", "swing", "slash", "hit", "punch", "attack"],
+  slash: ["slash", "sword_slash", "swing", "chop_tree", "chop"],
 };
 export function matchClips(clips) {
   const out = {};
