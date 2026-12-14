@@ -232,13 +232,14 @@ export function walkable(x, z) {
   return true;
 }
 
-// 地表混合权重：沙/草/岩
-export function surfaceMix(x, z) {
+// 地表混合权重：沙/草/岩（支持传入预计算的 h, sl 加速大世界构建）
+export function surfaceMix(x, z, hArg, slArg) {
   const d = inland(x, z);
   const n = fbm(x * 0.15 + 30, z * 0.15, 3);
   let grass = sstep(17, 27, d + (n - 0.5) * 8);
-  const h = heightAt(x, z), mr = Math.hypot(x - MOUNT.x, z - MOUNT.z);
-  let rock = Math.min(1, sstep(0.55, 1.0, slopeAt(x, z)) + sstep(-108, -130, x) * 0.8 * sstep(-2, 10, z)
+  const h = hArg !== undefined ? hArg : heightAt(x, z), mr = Math.hypot(x - MOUNT.x, z - MOUNT.z);
+  const sl = slArg !== undefined ? slArg : slopeAt(x, z);
+  let rock = Math.min(1, sstep(0.55, 1.0, sl) + sstep(-108, -130, x) * 0.8 * sstep(-2, 10, z)
     + reefWeight(x, z) * (0.55 + n * 0.6) + sstep(MOUNT.midR + 4, MOUNT.midR - 14, mr) * (0.35 + n * 0.5) + caveWeight(x, z) + sstep(-254, -276, z));
   rock = Math.min(1, rock);
   // 溪边：湿沙碎石

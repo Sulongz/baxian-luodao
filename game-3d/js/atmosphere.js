@@ -54,7 +54,7 @@ const ColorGradeShader = {
 
 // ---------- 电影级泛光 + 色彩分级后处理（高/中画质开启，低画质自动直出保流畅） ----------
 export function setupPostFX(renderer, scene, camera, quality) {
-  if (quality === "low") return null;
+  if (quality === "low" || quality === "fast") return null;
   try {
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
@@ -122,7 +122,7 @@ export class AtmosphereSystem {
     this.world = world;
     this.quality = quality;
     this.rnd = mulberry32(seed ^ 0x77a2b4c1);
-    this.shadows = quality !== "low";
+    this.shadows = quality !== "low" && quality !== "fast";
     this.landmarks = []; // 可互动地标 { id, name, x, z, r, desc }
     this.lanternLights = [];
     this.sunbeams = [];
@@ -222,7 +222,7 @@ export class AtmosphereSystem {
         halo.position.set(lx, ly + 1.52, lz);
         this.scene.add(halo);
         let pt = null;
-        if (this.quality !== "low") {
+        if (this.quality !== "low" && this.quality !== "fast") {
           pt = new THREE.PointLight(0xffb454, 0, 11, 1.8);
           pt.position.set(lx, ly + 1.65, lz);
           this.scene.add(pt);
@@ -233,7 +233,7 @@ export class AtmosphereSystem {
   }
 
   _buildSunbeams() {
-    if (this.quality === "low") return;
+    if (this.quality === "low" || this.quality === "fast") return;
     // 丁达尔斜射金光柱（密林、桃林、竹海）
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xfff0c2,
@@ -261,7 +261,7 @@ export class AtmosphereSystem {
   }
 
   _buildDrifters() {
-    const scaleN = this.quality === "low" ? 0.35 : this.quality === "medium" ? 0.7 : 1.0;
+    const scaleN = this.quality === "fast" ? 0.22 : this.quality === "low" ? 0.35 : this.quality === "medium" ? 0.7 : 1.0;
     const makeGroup = (count, cx, cz, rx, rz, minH, maxH, mat, opts) => {
       const n = Math.max(8, Math.round(count * scaleN));
       for (let i = 0; i < n; i++) {
@@ -309,7 +309,7 @@ export class AtmosphereSystem {
 
   _buildSkyLanterns() {
     // 夜晚从营地、桃林亭与山腰仙碑缓缓升起的祈福孔明灯
-    const count = this.quality === "low" ? 10 : this.quality === "medium" ? 18 : 26;
+    const count = this.quality === "fast" ? 6 : this.quality === "low" ? 10 : this.quality === "medium" ? 18 : 26;
     const bodyGeo = new THREE.CylinderGeometry(0.32, 0.20, 0.56, 8, 1, true);
     const bodyMat = new THREE.MeshBasicMaterial({ color: 0xffb858, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
     const glowMat = new THREE.SpriteMaterial({

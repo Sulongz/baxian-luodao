@@ -19,9 +19,10 @@ export const CAMP = { x: -3, z: 14 };
 export const SITES = { "简易棚": { x: -10.5, z: 16.8, ry: 0.25 }, "木屋": { x: -17.5, z: 7.2, ry: 0.4 } };
 
 const QUALITY = {
-  low: { seg: 190, grass: 4000, shadow: 0, waves: 0.5, trees: 0.5, bushes: 0.5, ferns: 240, a2c: false, cull: 0.8 },
-  medium: { seg: 250, grass: 9000, shadow: 1024, waves: 1, trees: 0.8, bushes: 0.82, ferns: 560, a2c: true, cull: 0.95 },
-  high: { seg: 320, grass: 16000, shadow: 2048, waves: 1, trees: 1, bushes: 1, ferns: 960, a2c: true, cull: 1.18 },
+  fast: { seg: 128, grass: 1600, shadow: 0, waves: 0.4, trees: 0.42, bushes: 0.4, ferns: 120, a2c: false, cull: 0.72, hTex: 96, wseg: 84 },
+  low: { seg: 170, grass: 3600, shadow: 0, waves: 0.5, trees: 0.52, bushes: 0.52, ferns: 220, a2c: false, cull: 0.8, hTex: 120, wseg: 100 },
+  medium: { seg: 210, grass: 7500, shadow: 1024, waves: 1, trees: 0.78, bushes: 0.78, ferns: 480, a2c: true, cull: 0.95, hTex: 140, wseg: 140 },
+  high: { seg: 240, grass: 12000, shadow: 2048, waves: 1, trees: 1, bushes: 1, ferns: 780, a2c: true, cull: 1.15, hTex: 160, wseg: 168 },
 };
 export function qualityConf(q) { return QUALITY[q] || QUALITY.medium; }
 
@@ -287,19 +288,47 @@ export function buildWorld(scene, quality, seed, env) {
   scene.add(sun); scene.add(sun.target);
   world.sun = sun; world.hemi = hemi;
 
-  // ---------- 地形 ----------
+  // ---------- 地形（两遍构建 + O(1) 高度/坡度缓存表，极大提速开局加载） ----------
   const W = WORLD.maxX - WORLD.minX, D = WORLD.maxZ - WORLD.minZ;
   const segX = Q.seg, segZ = Math.round(Q.seg * D / W);
+  const cols = segX + 1, rows = segZ + 1;
+  const dxStep = W / segX, dzStep = D / segZ;
   const geo = new THREE.PlaneGeometry(W, D, segX, segZ);
   geo.rotateX(-Math.PI / 2);
   geo.translate((WORLD.minX + WORLD.maxX) / 2, 0, (WORLD.minZ + WORLD.maxZ) / 2);
   const pos = geo.attributes.position;
-  const mix = new Float32Array(pos.count * 3), extra = new Float32Array(pos.count * 2), col = new Float32Array(pos.count * 3);
+  const hGrid = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    const h = heightAt(x, z);
+    const h = heightAt(pos.getX(i), pos.getZ(i));
+    hGrid[i] = h;
     pos.setY(i, h);
-    const m = surfaceMix(x, z);
+  }
+  const fastH = (x, z) => {
+    const fx = (x - WORLD.minX) / dxStep, fz = (z - WORLD.minZ) / dzStep;
+    const i0 = Math.max(0, Math.min(segX - 1, fx | 0)), j0 = Math.max(0, Math.min(segZ - 1, fz | 0));
+    const tx = Math.max(0, Math.min(1, fx - i0)), tz = Math.max(0, Math.min(1, fz - j0));
+    const k = j0 * cols + i0;
+    const a = hGrid[k], b = hGrid[k + 1], c = hGrid[k + cols], d = hGrid[k + cols + 1];
+    return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+  };
+  const fastSlope = (x, z) => {
+    const i = Math.max(1, Math.min(segX - 1, Math.round((x - WORLD.minX) / dxStep)));
+    const j = Math.max(1, Math.min(segZ - 1, Math.round((z - WORLD.minZ) / dzStep)));
+    const k = j * cols + i;
+    const dhx = (hGrid[k + 1] - hGrid[k - 1]) / (2 * dxStep);
+    const dhz = (hGrid[k + cols] - hGrid[k - cols]) / (2 * dzStep);
+    return Math.sqrt(dhx * dhx + dhz * dhz);
+  };
+  const fastMix = (x, z) => surfaceMix(x, z, fastH(x, z), fastSlope(x, z));
+
+  const mix = new Float32Array(pos.count * 3), extra = new Float32Array(pos.count * 2), col = new Float32Array(pos.count * 3);
+  for (let j = 0; j < rows; j++) for (let ii = 0; ii < cols; ii++) {
+    const i = j * cols + ii;
+    const x = pos.getX(i), z = pos.getZ(i), h = hGrid[i];
+    const il = Math.max(0, ii - 1), ir = Math.min(segX, ii + 1), ju = Math.max(0, j - 1), jd = Math.min(segZ, j + 1);
+    const dhx = (hGrid[j * cols + ir] - hGrid[j * cols + il]) / Math.max(1e-3, (ir - il) * dxStep);
+    const dhz = (hGrid[jd * cols + ii] - hGrid[ju * cols + ii]) / Math.max(1e-3, (jd - ju) * dzStep);
+    const m = surfaceMix(x, z, h, Math.sqrt(dhx * dhx + dhz * dhz));
     const d = inland(x, z), n = fbm(x * 0.06 + 3, z * 0.06 - 2, 3), n2 = fbm(x * 0.21, z * 0.21, 2);
     const mr = Math.hypot(x - MOUNT.x, z - MOUNT.z);
     // 林下落叶：林缘深处、密林最多；山上、溪边、洞里少
@@ -368,13 +397,13 @@ export function buildWorld(scene, quality, seed, env) {
   world.terrain = terrain;
 
   // ---------- 海 ----------
-  const HN = 220;
+  const HN = Q.hTex || 140;
   const hData = new Float32Array(HN * HN);
   const WX0 = -360, WX1 = 380, WZ0 = -440, WZ1 = 240; // 海面覆盖整座超大岛四周
   for (let j = 0; j < HN; j++) for (let i = 0; i < HN; i++) {
     const x = WX0 + (WX1 - WX0) * i / (HN - 1), z = WZ0 + (WZ1 - WZ0) * j / (HN - 1);
     const inside = x > WORLD.minX && x < WORLD.maxX && z > WORLD.minZ && z < WORLD.maxZ;
-    hData[j * HN + i] = inside ? heightAt(x, z) : -6;
+    hData[j * HN + i] = inside ? fastH(x, z) : -6;
   }
   const hTex = new THREE.DataTexture(hData, HN, HN, THREE.RedFormat, THREE.FloatType);
   hTex.magFilter = THREE.LinearFilter; hTex.minFilter = THREE.LinearFilter; hTex.needsUpdate = true;
@@ -385,7 +414,7 @@ export function buildWorld(scene, quality, seed, env) {
     uSunCol: { value: new THREE.Color(0xfff1d6) }, uLight: { value: 1 },
   }]);
   waterU.uHeight.value = hTex;
-  const wseg = quality === "low" ? 110 : 200;
+  const wseg = Q.wseg || 140;
   const waterGeo = new THREE.PlaneGeometry(WX1 - WX0, WZ1 - WZ0, wseg, wseg);
   waterGeo.rotateX(-Math.PI / 2);
   waterGeo.translate((WX0 + WX1) / 2, 0, (WZ0 + WZ1) / 2);
@@ -640,7 +669,7 @@ export function buildWorld(scene, quality, seed, env) {
   const TREE_DENS = { "海滩": 0.03, "林缘": 0.52, "溪谷": 0.45, "密林": 0.96, "桃林": 0.65, "竹海": 0.35, "礁石岸": 0.02, "山脚": 0.3, "山洞": 0.1, "山腰": 0.18 };
   const TREE_GAP = { "海滩": 7, "林缘": 3.8, "溪谷": 3.6, "密林": 2.9, "桃林": 4.0, "竹海": 4.4, "礁石岸": 7, "山脚": 4.4, "山洞": 4, "山腰": 5.2 };
   const treeSpots = scatter(Math.round(3100 * Q.trees), LAND, (x, z) => {
-    const d = inland(x, z); if (d < 16 || slopeAt(x, z) > 0.62) return false;
+    const d = inland(x, z); if (d < 16 || fastSlope(x, z) > 0.62) return false;
     if (pathDist(x, z) < 4.2 || clearing(x, z) || inStream(x, z, 6.5) || nearChop(x, z, 3.4)) return false;
     const zn = zoneOf(x, z);
     const dens = (TREE_DENS[zn] || 0.2) * (0.6 + 0.8 * fbm(x * 0.05 + 11, z * 0.05 - 7, 3));
@@ -649,7 +678,7 @@ export function buildWorld(scene, quality, seed, env) {
   }, 2.9);
   const L = { a: [], b: [], c: [], broad: [], dead: [], palm: [] };
   for (const [x, z] of treeSpots) {
-    const zn = zoneOf(x, z), r = rnd(), y = heightAt(x, z) - 0.12;
+    const zn = zoneOf(x, z), r = rnd(), y = fastH(x, z) - 0.12;
     let v;
     if (zn === "密林") v = r < 0.45 ? "a" : r < 0.85 ? "broad" : r < 0.93 ? "c" : "dead";
     else if (zn === "桃林") v = "broad";
@@ -673,7 +702,7 @@ export function buildWorld(scene, quality, seed, env) {
   // 竹海翠竹（高挑挺拔的青竹丛）
   {
     const bamSpots = scatter(Math.round(520 * Q.trees), [-154, 32, -268, -162], (x, z) => {
-      if (zoneOf(x, z) !== "竹海" || inland(x, z) < 12 || slopeAt(x, z) > 0.6) return false;
+      if (zoneOf(x, z) !== "竹海" || inland(x, z) < 12 || fastSlope(x, z) > 0.6) return false;
       if (pathDist(x, z) < 3.6 || clearing(x, z) || nearChop(x, z, 2.5)) return false;
       return 2.6;
     }, 2.6);
@@ -736,14 +765,14 @@ export function buildWorld(scene, quality, seed, env) {
   // 灌木
   const bushSpots = scatter(Math.round(520 * Q.bushes), LAND, (x, z) => {
     const d = inland(x, z), zn = zoneOf(x, z);
-    if (d < 14 || pathDist(x, z) < 3 || clearing(x, z) || nearChop(x, z, 1.8) || slopeAt(x, z) > 0.7) return false;
+    if (d < 14 || pathDist(x, z) < 3 || clearing(x, z) || nearChop(x, z, 1.8) || fastSlope(x, z) > 0.7) return false;
     return rnd() < ({ "密林": 1, "林缘": 0.8, "溪谷": 0.8, "山脚": 0.5, "山腰": 0.3, "山洞": 0.4 }[zn] || 0.15);
   }, 2.2);
   const bushL = { a: [], b: [] };
   for (const [x, z] of bushSpots) {
     const s = 0.55 + rnd() * 0.7, d = inland(x, z);
     const c = d > 30 ? new THREE.Color(0.78 + rnd() * 0.15, 0.85 + rnd() * 0.15, 0.75 + rnd() * 0.15) : new THREE.Color(0.95 + rnd() * 0.1, 0.95 + rnd() * 0.08, 0.75 + rnd() * 0.12);
-    (rnd() < 0.55 ? bushL.a : bushL.b).push({ x, z, y: heightAt(x, z) - 0.12, ry: rnd() * 6.28, s: s * 1.1, sy: s * (0.85 + rnd() * 0.3), c });
+    (rnd() < 0.55 ? bushL.a : bushL.b).push({ x, z, y: fastH(x, z) - 0.12, ry: rnd() * 6.28, s: s * 1.1, sy: s * (0.85 + rnd() * 0.3), c });
   }
   instances(P.bush_a, bushL.a); instances(P.bush_b, bushL.b);
 
@@ -752,19 +781,19 @@ export function buildWorld(scene, quality, seed, env) {
   for (let i = 0; i < Q.ferns * 3 * 10 && fernL.length < Q.ferns * 3; i++) {
     const x = LAND[0] + rnd() * (LAND[1] - LAND[0]), z = LAND[2] + rnd() * (LAND[3] - LAND[2]), d = inland(x, z);
     const zn = zoneOf(x, z);
-    if (d < 24 || (onPath(x, z) && rnd() < 0.85) || slopeAt(x, z) > 0.6 || inStream(x, z, 2.6)) continue;
+    if (d < 24 || (onPath(x, z) && rnd() < 0.85) || fastSlope(x, z) > 0.6 || inStream(x, z, 2.6)) continue;
     if (rnd() > ({ "密林": 1, "溪谷": 0.9, "林缘": 0.5, "山脚": 0.25, "山洞": 0.5 }[zn] || 0.05)) continue;
     const s = 0.7 + rnd() * 0.7;
-    fernL.push({ x, z, y: heightAt(x, z) - 0.03, ry: rnd() * 6.28, s, c: new THREE.Color(0.85 + rnd() * 0.2, 0.9 + rnd() * 0.15, 0.8 + rnd() * 0.15) });
+    fernL.push({ x, z, y: fastH(x, z) - 0.03, ry: rnd() * 6.28, s, c: new THREE.Color(0.85 + rnd() * 0.2, 0.9 + rnd() * 0.15, 0.8 + rnd() * 0.15) });
   }
   instances(P.fern, fernL, { castShadow: false });
 
   // 草丛（原创草叶贴图卡片；带小野花的变体）；溪边、潭边长高高的芦苇
   const grassL = { a: [], b: [] };
   const GB = [-166, 170, -274, 40];
-  for (let i = 0; i < Q.grass * 6 && grassL.a.length + grassL.b.length < Q.grass; i++) {
+  for (let i = 0; i < Q.grass * 5 && grassL.a.length + grassL.b.length < Q.grass; i++) {
     const x = GB[0] + rnd() * (GB[1] - GB[0]), z = GB[2] + rnd() * (GB[3] - GB[2]);
-    const m = surfaceMix(x, z), d = inland(x, z);
+    const m = fastMix(x, z), d = inland(x, z);
     const dune = m[0] > 0.6 && d > 9 && d < 21 && rnd() < 0.05;
     if (m[1] < 0.3 && !dune) continue;
     if (onPath(x, z) && rnd() < 0.7) continue;
@@ -772,7 +801,7 @@ export function buildWorld(scene, quality, seed, env) {
     const s = dune ? 0.7 + rnd() * 0.5 : 0.6 + rnd() * 0.7;
     const forest = sstep(26, 38, d);
     const c = dune ? new THREE.Color(1.15, 1.05, 0.7) : new THREE.Color(0.85 + rnd() * 0.25 - forest * 0.15, 0.9 + rnd() * 0.2 - forest * 0.1, 0.75 + rnd() * 0.2 - forest * 0.1);
-    (rnd() < 0.14 && !dune ? grassL.b : grassL.a).push({ x, z, y: heightAt(x, z) - 0.03, ry: rnd() * 6.28, s, sy: s * (0.7 + rnd() * 0.6), c });
+    (rnd() < 0.14 && !dune ? grassL.b : grassL.a).push({ x, z, y: fastH(x, z) - 0.03, ry: rnd() * 6.28, s, sy: s * (0.7 + rnd() * 0.6), c });
   }
   for (let i = 0; i < 260 * Q.trees; i++) { // 芦苇：溪岸、潭岸
     let x, z;
@@ -780,14 +809,14 @@ export function buildWorld(scene, quality, seed, env) {
     else { const a = rnd() * 6.28, r = POND.r + 0.6 + rnd() * 1.8; x = POND.x + Math.cos(a) * r; z = POND.z + Math.sin(a) * r; }
     if (onPath(x, z)) continue;
     const s = 0.8 + rnd() * 0.4;
-    grassL.a.push({ x, z, y: heightAt(x, z) - 0.05, ry: rnd() * 6.28, s: s * 0.8, sy: s * (1.8 + rnd() * 0.8), c: new THREE.Color(0.95 + rnd() * 0.1, 1.0, 0.7 + rnd() * 0.1) });
+    grassL.a.push({ x, z, y: fastH(x, z) - 0.05, ry: rnd() * 6.28, s: s * 0.8, sy: s * (1.8 + rnd() * 0.8), c: new THREE.Color(0.95 + rnd() * 0.1, 1.0, 0.7 + rnd() * 0.1) });
   }
   instances(P.grass_a, grassL.a, { castShadow: false }); instances(P.grass_b, grassL.b, { castShadow: false });
   world.grassCount = grassL.a.length + grassL.b.length;
 
   // ---------- 漫山野花与桃林落英（丰富地面近景细节） ----------
   {
-    const flCount = quality === "low" ? 450 : quality === "medium" ? 1100 : 1900;
+    const flCount = quality === "fast" ? 180 : quality === "low" ? 380 : quality === "medium" ? 900 : 1400;
     const flGeo = new THREE.PlaneGeometry(0.24, 0.24);
     flGeo.rotateX(-Math.PI * 0.38);
     flGeo.translate(0, 0.12, 0);
@@ -811,11 +840,11 @@ export function buildWorld(scene, quality, seed, env) {
     ];
     for (let i = 0; i < flCount * 5 && flList.length < flCount; i++) {
       const x = GB[0] + rnd() * (GB[1] - GB[0]), z = GB[2] + rnd() * (GB[3] - GB[2]);
-      const zn = zoneOf(x, z), m = surfaceMix(x, z);
+      const zn = zoneOf(x, z), m = fastMix(x, z);
       if (zn === "山洞" || zn === "礁石岸" || m[1] < 0.35 || onPath(x, z) || clearing(x, z)) continue;
       const col = zn === "桃林" ? palette[2] : palette[Math.floor(rnd() * palette.length)];
       const s = 0.75 + rnd() * 0.85;
-      flList.push({ x, z, y: heightAt(x, z) + 0.02, ry: rnd() * 6.28, s, c: col });
+      flList.push({ x, z, y: fastH(x, z) + 0.02, ry: rnd() * 6.28, s, c: col });
     }
     instances({ geometry: flGeo, material: flMat, name: "wildflower" }, flList, { castShadow: false });
   }

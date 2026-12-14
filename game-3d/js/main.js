@@ -18,13 +18,13 @@ const isTouch = matchMedia("(pointer: coarse)").matches;
 let joyEnabled = isTouch; // 触屏才显示摇杆；电脑上第一次用手指点屏幕也会打开
 const QKEY = "baxian-luodao-3d-quality";
 let quality = localStorage.getItem(QKEY) || (isTouch ? "medium" : "high");
-const PR_CAP = { low: 1, medium: 1.5, high: 2 }[quality] || 1.5;
+const PR_CAP = { fast: 1, low: 1, medium: 1.5, high: 2 }[quality] || 1.5;
 
 // ---------- 渲染器 ----------
 const canvas = $("c");
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== "low", powerPreference: "high-performance" });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== "low" && quality !== "fast", powerPreference: "high-performance" });
 } catch (e) {
   $("loadMsg").textContent = "这台设备打不开 3D 画面（WebGL 不可用）。";
   throw e;
@@ -40,7 +40,7 @@ renderer.shadowMap.type = quality === "high" ? THREE.PCFSoftShadowMap : THREE.PC
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 950);
-setupIBL(renderer, scene);
+if (quality !== "fast") setupIBL(renderer, scene);
 const postFX = setupPostFX(renderer, scene, camera, quality);
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -55,8 +55,8 @@ addEventListener("resize", resize); resize();
 // ---------- 存档 ----------
 let state = G.deserialize(localStorage.getItem(G.SAVE_KEY) || "");
 const seed = state ? state.seed : (Math.random() * 1e9) | 0;
-$("loadMsg").textContent = "正在搭仙岛……（海滩、桃林、竹海、溪谷、密林、山洞、古亭）";
-const [env] = await Promise.all([loadEnv(), loadHQProps()]);
+$("loadMsg").textContent = quality === "fast" ? "极速加载仙岛……" : "正在搭仙岛……（海滩、桃林、竹海、溪谷、密林、山洞、古亭）";
+const env = quality === "fast" ? await loadEnv() : (await Promise.all([loadEnv(), loadHQProps()]))[0];
 const world = buildWorld(scene, quality, seed, env);
 const nodes = new NodeManager(scene, world, seed + 17);
 const animals = new AnimalManager(scene, world, seed + 53, { shadows: !!QC.shadow });
@@ -295,9 +295,9 @@ document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => { sh
 $("btnSound").onclick = () => { setMuted(!isMuted()); $("btnSound").classList.toggle("off", isMuted()); };
 $("btnMusic").onclick = () => { initAudio(); setMusicMuted(!isMusicMuted()); $("btnMusic").classList.toggle("off", isMusicMuted()); toast(isMusicMuted() ? "已关闭背景古筝乐" : "已开启国风背景乐"); };
 $("btnQ").onclick = () => {
-  const order = ["low", "medium", "high"], names = { low: "流畅", medium: "均衡", high: "精细" };
-  const nq = order[(order.indexOf(quality) + 1) % 3];
-  save(); localStorage.setItem(QKEY, nq); toast("画质换成「" + names[nq] + "」，重新载入……"); setTimeout(() => location.reload(), 700);
+  const order = ["fast", "low", "medium", "high"], names = { fast: "极速", low: "流畅", medium: "均衡", high: "精细" };
+  const nq = order[(order.indexOf(quality) + 1) % order.length];
+  save(); localStorage.setItem(QKEY, nq); toast("画质换成「" + names[nq] + "」，重新载入……"); setTimeout(() => location.reload(), 500);
 };
 
 // 世界坐标 -> 屏幕
@@ -1093,7 +1093,7 @@ setCharacter(state ? state.character : selName);
 player.y = heightAt(player.x, player.z); player.char.root.position.set(player.x, player.y, player.z);
 cam.pos.set(0, 8, 50); cam.look.set(0, 3, 0);
 requestAnimationFrame((t) => { last = t; frame(t); });
-setTimeout(() => { show("loading", false); show("title", true); }, 300);
+setTimeout(() => { show("loading", false); show("title", true); }, 50);
 window.__game = { state: () => state, player, cam, nodes, world, animals, treasures, THREE, renderer, tapAt, moveTo, goGather, quality, joy, env: { status: env.status, missing: env.missing }, joyEnabled: () => joyEnabled,
   openBag, openBigMap, setTarget, siteAction, victory, save, castTreasure: () => treasures.cast(state, player, nodes, animals),
   skipIntro: () => { if (intro) { intro.t = 99; intro.line = STORY.length; if (intro.landed) intro.landT = 99; } } };
