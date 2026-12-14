@@ -127,10 +127,12 @@ export class AtmosphereSystem {
     this.lanternLights = [];
     this.sunbeams = [];
     this.drifters = []; // 飘落花瓣/竹叶/山洞灵气
+    this.skyLanterns = []; // 入夜缓缓升空的祈福孔明灯
 
     this._buildLandmarks();
     this._buildSunbeams();
     this._buildDrifters();
+    this._buildSkyLanterns();
   }
 
   _loadGLB(url, onLoad) {
@@ -305,6 +307,35 @@ export class AtmosphereSystem {
     makeGroup(36, CAVE.x + CAVE.ax * 4, CAVE.z + CAVE.az * 4, 4.5, 4.5, 0.3, 3.6, caveMat, { size: 0.24, vy: 0.35, sway: 0.4, range: 30 });
   }
 
+  _buildSkyLanterns() {
+    // 夜晚从营地、桃林亭与山腰仙碑缓缓升起的祈福孔明灯
+    const count = this.quality === "low" ? 10 : this.quality === "medium" ? 18 : 26;
+    const bodyGeo = new THREE.CylinderGeometry(0.32, 0.20, 0.56, 8, 1, true);
+    const bodyMat = new THREE.MeshBasicMaterial({ color: 0xffb858, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+    const glowMat = new THREE.SpriteMaterial({
+      map: glowDotTex("rgba(255,225,150,0.95)", "rgba(255,145,45,0.3)"),
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8,
+    });
+    const anchors = [[0, 12], [PAVILION.x, PAVILION.z], [64, -104], [-10, -45]];
+    for (let i = 0; i < count; i++) {
+      const [ax, az] = anchors[i % anchors.length];
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      const glow = new THREE.Sprite(glowMat);
+      glow.scale.setScalar(1.85);
+      glow.position.y = -0.08;
+      g.add(body, glow);
+      const x = ax + (this.rnd() - 0.5) * 70;
+      const z = az + (this.rnd() - 0.5) * 70;
+      const baseY = Math.max(4, heightAt(x, z) + 5);
+      const y = baseY + this.rnd() * 36;
+      g.position.set(x, y, z);
+      g.visible = false;
+      this.scene.add(g);
+      this.skyLanterns.push({ g, ax, az, x, y, z, baseY, vy: 0.55 + this.rnd() * 0.55, phase: this.rnd() * 6.28 });
+    }
+  }
+
   nearestLandmark(px, pz) {
     for (const lm of this.landmarks) {
       const d = Math.hypot(px - lm.x, pz - lm.z);
@@ -352,6 +383,24 @@ export class AtmosphereSystem {
       }
       p.s.position.set(p.x, p.y, p.z);
       p.s.material.rotation = t * 0.6 + p.phase;
+    }
+
+    // 夜晚祈福孔明灯缓缓升空
+    const showLanterns = nk > 0.08;
+    for (const sl of this.skyLanterns) {
+      sl.g.visible = showLanterns;
+      if (!showLanterns) continue;
+      sl.y += sl.vy * dt;
+      sl.x += Math.sin(t * 0.35 + sl.phase) * 0.45 * dt;
+      sl.z += Math.cos(t * 0.28 + sl.phase) * 0.35 * dt;
+      if (sl.y > sl.baseY + 42) {
+        sl.x = sl.ax + (this.rnd() - 0.5) * 70;
+        sl.z = sl.az + (this.rnd() - 0.5) * 70;
+        sl.baseY = Math.max(4, heightAt(sl.x, sl.z) + 5);
+        sl.y = sl.baseY;
+      }
+      sl.g.position.set(sl.x, sl.y, sl.z);
+      sl.g.rotation.z = Math.sin(t * 1.1 + sl.phase) * 0.08;
     }
   }
 }

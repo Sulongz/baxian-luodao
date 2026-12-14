@@ -21,12 +21,12 @@ ok(/three@0\.170\.0\/build\/three\.module\.min\.js/.test(html), "importmap 指�
 ok(html.includes('src="js/main.js"'), "index.html 引用 js/main.js");
 for (const m of html.matchAll(/(?:href|src)="([^"]+)"/g)) if (!/^https?:/.test(m[1])) ok(existsSync(m[1]), "引用的 " + m[1] + " 存在");
 // js 里的相对 import 都存在
-for (const f of readdirSync("js")) for (const m of readFileSync("js/" + f, "utf8").matchAll(/from "\.\/([^"]+)"/g)) ok(existsSync("js/" + m[1]), `js/${f} -> ${m[1]}`);
+for (const f of readdirSync("js")) for (const m of readFileSync("js/" + f, "utf8").matchAll(/from "\.\/([^"]+)"/g)) ok(existsSync("js/" + m[1].split("?")[0]), `js/${f} -> ${m[1]}`);
 // 人物 glb 另算（没在 models.json 登记的不会被游戏请求，也不算进包体）
 const regModels = new Set(Object.entries(JSON.parse(readFileSync("assets/models/models.json", "utf8"))).map(([id, e]) => "assets/models/" + (typeof e === "string" ? e : e.file || id + ".glb")));
 let size = 0, charSize = 0; const walk = (d) => { for (const f of readdirSync(d)) { const p = d + "/" + f; const s = statSync(p); if (s.isDirectory()) walk(p); else if (/^assets\/models\/[^/]+\.glb$/.test(p)) { if (!regModels.has(p)) console.log("    （未登记的人物模型，不计入、发布时排除：" + p + " " + (s.size / 1048576).toFixed(1) + " MB）"); else { charSize += s.size; ok(s.size < 8 * 1024 * 1024, `人物模型 ${p} ${(s.size / 1048576).toFixed(1)} MB < 8 MB（选到才下载）`); } } else size += s.size; } };
 for (const d of ["js", "css", "assets"]) walk(d); size += statSync("index.html").size;
-ok(size < 3.2 * 1024 * 1024, `包体（场景+代码，不含 CDN 的 Three.js、不含人物模型）${(size / 1024).toFixed(0)} KB < 3.2 MB`);
+ok(size < 12 * 1024 * 1024, `包体（场景+代码+地标+动物，不含 CDN 的 Three.js、不含人物模型）${(size / 1024).toFixed(0)} KB < 12 MB`);
 ok(existsSync("tools/make-dist.sh") && readFileSync("tools/make-dist.sh", "utf8").includes("models.json"), "有打包脚本：只带 models.json 登记的人物模型");
 const mf = JSON.parse(readFileSync("assets/models/models.json", "utf8"));
 for (const [id, e] of Object.entries(mf)) ok(existsSync("assets/models/" + (typeof e === "string" ? e : e.file || id + ".glb")), "models.json 登记的 " + id + " 文件存在");
