@@ -183,6 +183,11 @@ button { font: inherit; cursor: pointer; }
 .tarrow { position: absolute; top: calc(10px + var(--safe-t)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; background: rgba(27,20,16,.62); color: #ffe6a0; border: 1px solid var(--jin); border-radius: 18px; padding: 4px 12px 4px 6px; font-size: 14px; white-space: nowrap; }
 .tarrow i { font-style: normal; display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; border-radius: 50%; background: var(--jin); color: var(--mo); transform-origin: 50% 50%; }
 .tarrow i::before { content: ""; }
+.bossbar { position: absolute; top: calc(14px + var(--safe-t)); left: 50%; transform: translateX(-50%); width: min(380px, 68vw); background: rgba(24,14,12,.78); border: 2px solid #f2cf7a; border-radius: 14px; padding: 6px 12px 7px; text-align: center; box-shadow: 0 4px 18px rgba(0,0,0,.55), 0 0 18px rgba(255,190,60,.35); }
+.bossbar b { display: block; font-family: "STKaiti","KaiTi",serif; font-size: 16px; color: #ffe69a; letter-spacing: 2px; text-shadow: 0 1px 4px #000; }
+.boss-track { height: 11px; margin: 4px 0 2px; background: rgba(0,0,0,.6); border-radius: 6px; overflow: hidden; border: 1px solid rgba(242,207,122,.5); }
+.boss-track i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #c8241c, #ff6838, #ffd25a); transition: width .15s; }
+.bossbar span { font-size: 11.5px; color: #f6e2b4; }
 @media (pointer: coarse), (max-width: 760px) {
   .miniwrap { width: 88px; height: 88px; top: calc(88px + var(--safe-t)); }
   .goal { top: calc(84px + var(--safe-t)); max-width: 52vw; font-size: 12px; padding: 5px 8px; }

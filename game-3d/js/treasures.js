@@ -183,6 +183,12 @@ export class TreasureSystem {
     this.ctx.puff(new THREE.Vector3(player.x + fx * 1.4, player.y + 1.05, player.z + fz * 1.4), col, isFinisher ? 18 : 8, isFinisher ? 1.5 : 0.9, 0.8, 0.28, 0.5, true);
     if (isFinisher) this.ctx.burstRing(player.x, player.y, player.z, 0xffe084, 2.4);
 
+    // 对杨戬 BOSS 或封印阵造成近战剑气伤害
+    const slashDmg = (tr.id === "sword" ? 3 : 2) + (isFinisher ? 2 : 0);
+    if (this.ctx.onCombatHit) {
+      this.ctx.onCombatHit(player.x, player.z, isFinisher ? 6.8 : 5.4, slashDmg, isFinisher, { fx, fz });
+    }
+
     if (animals) {
       const baseDmg = tr.id === "sword" ? 2 : 1;
       const dmg = baseDmg + (isFinisher ? 1 : 0);
@@ -245,6 +251,11 @@ export class TreasureSystem {
     this.ctx.burstRing(player.x, player.y, player.z, col, 3.2);
     this.ctx.puff(origin, col, 22, 1.8, 1.5, 0.42, 1.1, true);
     this.ctx.setShake(0.22);
+
+    // 法宝技能对杨戬 BOSS 造成强力范围/剑气伤害
+    if (this.ctx.onCombatHit) {
+      this.ctx.onCombatHit(player.x, player.z, tr.id === "sword" ? 14 : 11, tr.id === "sword" ? 8 : 6, true, { fx, fz });
+    }
 
     // 收集周围物资的通用辅助
     const harvestNearby = (radius, filterFn, maxCount = 6) => {

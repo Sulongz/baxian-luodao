@@ -22,7 +22,11 @@ export const TREASURES = {
 };
 
 export function isTreasureUnlocked(state) {
-  return !!(state && state.built && state.built["仙灯"]);
+  return !!state; // 开局即拥有神剑与专属法宝，无需等到后期彩蛋
+}
+export function isTripleFull(state) {
+  if (!state || !state.stats) return false;
+  return state.stats.hunger >= 98 && state.stats.thirst >= 98 && state.stats.stamina >= 98;
 }
 export function treasureOf(state) {
   return state ? TREASURES[state.character] || null : null;
@@ -102,7 +106,8 @@ export const RECIPES = {
   "篝火": { need: { "枯枝": 4, "碎石": 2 }, skill: "fire_craft", build: true, desc: "照亮营地，能烤鱼烤蟹，坐在火边歇得快。" },
   "简易棚": { need: { "枯枝": 8, "松木": 4, "麻": 2 }, req: "篝火", build: true, desc: "挡风遮雨的小棚子，在棚里歇着体力回得更快。" },
   "木屋": { need: { "松木": 10, "青石": 4, "麻": 4, "铁": 2 }, req: "简易棚", build: true, goal: true, desc: "真正的家！盖好就算在岛上活下来了。" },
-  "仙灯": { need: { "玉石": 2, "丹砂": 1, "雷木": 1, "铜": 1 }, req: "木屋", build: true, desc: "用岛上的灵物点一盏神灯，点亮后八仙的神剑与法宝全部觉醒！" },
+  "仙灯": { need: { "玉石": 2, "丹砂": 1, "雷木": 1, "铜": 1 }, req: "木屋", build: true, desc: "用岛上的灵物点一盏神灯，照亮仙岛灵气。" },
+  "仙舟": { need: { "松木": 8, "麻": 4, "雷木": 1 }, build: true, goal: true, desc: "解救七位仙友后合力打造的渡海大仙舟，建成即可扬帆过海！" },
   "烤蟹": { need: { "蟹": 1 }, req: "篝火", result: { "烤蟹": 1 } },
   "烤鱼": { need: { "鱼": 1 }, req: "篝火", result: { "烤鱼": 1 } },
   "烤兔肉": { need: { "兔肉": 1 }, req: "篝火", result: { "烤兔肉": 1 } },
@@ -147,6 +152,7 @@ export function newState(character, seed = (Date.now() & 0xffffffff)) {
     stats: { hunger: 85, thirst: 80, stamina: 100 },
     inv: {}, built: {}, progress: {}, day: 1, time: 0.33, // 0..1，0.25 日出 0.75 日落
     pos: null, log: [], stats2: { gathered: 0 },
+    bossUnlocked: false, bossDefeated: false, rescued: [], sailed: false,
   };
 }
 
@@ -261,16 +267,27 @@ export function craft(state, name) {
   for (const [k, n] of Object.entries(r.result)) addItem(state, k, n);
   return { ok: true };
 }
-// 下一步该做什么（给小朋友看的目标提示）
+// 下一步该做什么（主线：三满执剑战杨戬 → 解救七仙 → 造船过海）
 export function nextGoal(state) {
-  for (const name of ["篝火", "简易棚", "木屋"]) {
-    if (state.built[name]) continue;
-    const rem = remainingCost(state, name);
-    const lack = Object.entries(rem).filter(([k, n]) => n > (state.inv[k] || 0)).map(([k, n]) => ({ item: k, have: state.inv[k] || 0, need: n }));
-    return { build: name, lack, ready: lack.length === 0, where: WHERE[lack[0]?.item] || "营地" };
+  if (!state.bossDefeated) {
+    if (!state.bossUnlocked && !isTripleFull(state)) {
+      return { quest: "fill", text: "补满饱腹、水分与体力，执神剑挑战「二郎神 · 杨戬」", where: "海滩、溪谷" };
+    }
+    return { quest: "boss", text: "三元圆满！执神剑前往海岸祭坛击败「二郎神 · 杨戬」", where: "海滩东侧" };
   }
-  if (!state.built["仙灯"]) return { build: "仙灯", lack: [], ready: canCraft(state, "仙灯"), where: "山洞、山腰", bonus: true };
-  return { build: null, lack: [], ready: false, where: "" };
+  const resN = (state.rescued || []).length;
+  if (resN < 7) {
+    return { quest: "rescue", text: `杨戬已败！前往全岛各区解救其余七位神仙（${resN}/7）`, where: "全岛各区" };
+  }
+  if (!state.built["仙舟"]) {
+    const rem = remainingCost(state, "仙舟");
+    const lack = Object.entries(rem).filter(([k, n]) => n > (state.inv[k] || 0)).map(([k, n]) => ({ item: k, have: state.inv[k] || 0, need: n }));
+    return { quest: "ship", build: "仙舟", lack, ready: lack.length === 0, where: lack.length ? (WHERE[lack[0].item] || "密林、山腰") : "海滩码头" };
+  }
+  if (!state.sailed) {
+    return { quest: "sail", text: "仙舟已成！八仙齐聚码头，登船启航过海！", where: "海滩码头" };
+  }
+  return { quest: "done", build: null, lack: [], ready: false, where: "", text: "八仙过海圆满功成！可继续自由探索仙岛" };
 }
 // 物资去哪儿找（提示用）
 export const WHERE = {};
@@ -305,6 +322,10 @@ export function deserialize(str) {
     const s = JSON.parse(str);
     if (!s || s.v !== 1 || !CHARACTERS[s.character]) return null;
     s.inv = s.inv || {}; s.built = s.built || {}; s.progress = s.progress || {}; s.stats2 = s.stats2 || { gathered: 0 }; s.stats = s.stats || { hunger: 80, thirst: 80, stamina: 100 };
+    s.bossUnlocked = !!s.bossUnlocked;
+    s.bossDefeated = !!s.bossDefeated;
+    s.rescued = Array.isArray(s.rescued) ? s.rescued : [];
+    s.sailed = !!s.sailed;
     clampStats(s);
     return s;
   } catch { return null; }

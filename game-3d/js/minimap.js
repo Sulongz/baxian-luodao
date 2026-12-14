@@ -81,14 +81,22 @@ export function islandImage(size = 320) {
   baseCanvas = c; return c;
 }
 
-// 小圆图：整岛缩小，玩家是一个带朝向的红点，目标是金点
-export function drawMini(cv, p, heading, target) {
+// 小圆图：整岛缩小，玩家是一个带朝向的红点，目标是金点；markers 为主线任务标记（杨戬/七仙/仙舟）
+export function drawMini(cv, p, heading, target, markers = null) {
   const S = cv.width, g = cv.getContext("2d");
   g.clearRect(0, 0, S, S);
   g.save(); g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); g.clip();
   g.fillStyle = "#2b6f8f"; g.fillRect(0, 0, S, S);
   g.drawImage(islandImage(), 0, 0, S, S);
   const [u, v] = worldToMap(p.x, p.z, S);
+  if (markers && markers.length) {
+    for (const mk of markers) {
+      const [mx, my] = worldToMap(mk.x, mk.z, S);
+      g.fillStyle = mk.color || "#ffd36a";
+      g.strokeStyle = "#1b1410"; g.lineWidth = 1.4;
+      g.beginPath(); g.arc(mx, my, mk.r || 4.5, 0, Math.PI * 2); g.fill(); g.stroke();
+    }
+  }
   if (target) {
     const [tu, tv] = worldToMap(target.x, target.z, S);
     g.strokeStyle = "rgba(255,226,140,.9)"; g.lineWidth = 2; g.setLineDash([4, 4]);

@@ -12,6 +12,7 @@ import { joyVector, joyWorldDir, joySpeed, JOY_RUN } from "./joymath.js";
 import { AnimalManager } from "./animals.js";
 import { TreasureSystem } from "./treasures.js";
 import { setupIBL, setupPostFX, AtmosphereSystem } from "./atmosphere.js";
+import { QuestSystem } from "./quest.js";
 
 const $ = (id) => document.getElementById(id);
 const isTouch = matchMedia("(pointer: coarse)").matches;
@@ -76,11 +77,18 @@ function floatDamage(x, y, z, text, crit = false) {
     { duration: crit ? 1050 : 800, easing: "ease-out" }
   ).onfinish = () => ft.remove();
 }
+const quest = new QuestSystem(scene, world, {
+  puff, burstRing, sfx, toast, bigTag, floatDamage, updateHUD, save,
+  setShake: (v) => { shakeT = Math.max(shakeT, v); },
+  hitstop: (v) => { hitstopT = Math.max(hitstopT, v); },
+  onVictory: () => victory("ship"),
+});
 const treasures = new TreasureSystem(scene, {
   puff, burstRing, sfx, toast, bigTag, flyItem, updateHUD, save,
   setShake: (v) => { shakeT = Math.max(shakeT, v); },
   hitstop: (v) => { hitstopT = Math.max(hitstopT, v); },
   floatDamage,
+  onCombatHit: (x, z, r, dmg, fin) => quest.onPlayerAttack(state, x, z, r, dmg, fin),
 });
 
 // 营地也能点
@@ -393,6 +401,19 @@ function goCamp() { player.task = { camp: true }; player.target = null; }
 function goSite(name) { player.task = { site: name }; player.target = null; }
 function interactNearest() {
   if (player.busy) return;
+  const qi = quest.nearestInteract(state, player.x, player.z);
+  if (qi) {
+    if (qi.kind === "rescue") { quest.rescueCaptive(state, qi.cap); return; }
+    if (qi.kind === "build_ship") {
+      const res = G.contribute(state, "仙舟");
+      if (!res.ok) { sfx.deny(); toast(res.reason || "材料不够（需松木、麻、雷木）"); return; }
+      sfx.build();
+      if (res.done) quest.onShipBuilt(state);
+      else { toast("已投料造仙舟：" + Object.entries(res.put).map(([k, n]) => k + "×" + n).join("、")); updateHUD(); save(); }
+      return;
+    }
+    if (qi.kind === "sail") { quest.startSailing(state, player); return; }
+  }
   const n = nodes.nearest(player.x, player.z, 3.5);
   const dc = Math.hypot(player.x - world.camp.x, player.z - world.camp.z);
   if (dc < 3 && (!n || dc < Math.hypot(n.x - player.x, n.z - player.z))) { campAction(true); return; }
@@ -549,16 +570,47 @@ function siteAction(name, fromKey) {
   }
   save(); updateHUD();
 }
-// 胜利：木屋落成
-function victory() {
+// 胜利：木屋落成 / 八仙过海
+function victory(mode = "cabin") {
   const v = $("victory"); if (!v) return;
-  $("vicStats").innerHTML = `第 <b>${state.day}</b> 天 · 采了 <b>${state.stats2?.gathered || 0}</b> 件东西`;
+  if (mode === "ship") {
+    $("vicSeal").textContent = "过海";
+    $("vicTitle").textContent = "八仙过海 · 圆满飞升！";
+    $("vicDesc").innerHTML = "力克二郎神、破阵救七仙，八仙重聚大仙舟，<br>乘风破浪扬帆过海，各显神通归位仙界！";
+  } else {
+    $("vicSeal").textContent = "安家";
+    $("vicTitle").textContent = "小木屋盖好啦！";
+    $("vicDesc").innerHTML = "八仙在荒岛上有了自己的家。<br>海风暖暖的，篝火噼啪响，今晚可以睡个好觉了。";
+  }
+  $("vicStats").innerHTML = `第 <b>${state.day}</b> 天 · 采了 <b>${state.stats2?.gathered || 0}</b> 件东西 · 已救仙友 <b>${(state.rescued || []).length}/7</b>`;
   v.hidden = false; v.classList.remove("on"); void v.offsetWidth; v.classList.add("on"); sfx.got();
   const box = $("vicPetals"); box.innerHTML = "";
   for (let i = 0; i < 26; i++) { const d = document.createElement("i"); d.style.left = Math.random() * 100 + "%"; d.style.animationDelay = (Math.random() * 3).toFixed(2) + "s"; d.style.animationDuration = (4 + Math.random() * 3).toFixed(2) + "s"; box.appendChild(d); }
 }
 function refreshActions() {
   const a1 = $("btnAct"), a2 = $("btnAct2");
+  const qi = quest.nearestInteract(state, player.x, player.z);
+  if (qi) {
+    a1.hidden = false; a1.disabled = false; a2.hidden = true;
+    if (qi.kind === "rescue") {
+      a1.textContent = qi.label;
+      a1.onclick = () => quest.rescueCaptive(state, qi.cap);
+    } else if (qi.kind === "build_ship") {
+      const pct = Math.round(G.buildProgress(state, "仙舟") * 100);
+      a1.textContent = `造仙舟 ${pct}%（投材料）`;
+      a1.onclick = () => {
+        const res = G.contribute(state, "仙舟");
+        if (!res.ok) { sfx.deny(); toast(res.reason || "材料不够（需松木、麻、雷木）"); return; }
+        sfx.build();
+        if (res.done) quest.onShipBuilt(state);
+        else { toast("已投料造仙舟：" + Object.entries(res.put).map(([k, n]) => k + "×" + n).join("、")); updateHUD(); save(); }
+      };
+    } else if (qi.kind === "sail") {
+      a1.textContent = "扬帆过海！";
+      a1.onclick = () => quest.startSailing(state, player);
+    }
+    return;
+  }
   const nearCamp = Math.hypot(player.x - world.camp.x, player.z - world.camp.z) < 3.2;
   const st = nearSite();
   const shed = state.built["简易棚"] && Math.hypot(player.x - SITES["简易棚"].x, player.z - SITES["简易棚"].z) < 2.6;
@@ -834,7 +886,7 @@ bigMap.addEventListener("click", (e) => {
 });
 function updateMiniAndGoal(dt) {
   miniT -= dt;
-  if (miniT <= 0) { miniT = 0.12; drawMini(mini, player, player.h, mapTarget); }
+  if (miniT <= 0) { miniT = 0.12; drawMini(mini, player, player.h, mapTarget, quest.getMarkers(state)); }
   // 目标箭头（屏幕上方，朝目标方向）
   const ar = $("targetArrow");
   if (mapTarget) {
@@ -847,19 +899,25 @@ function updateMiniAndGoal(dt) {
       ar.querySelector("span").textContent = `${mapTarget.zone} · ${bearingWord(player.x, player.z, mapTarget.x, mapTarget.z)} ${Math.round(d)}米`;
     }
   } else ar.hidden = true;
-  // 目标栏
+  // 目标栏（主线：三满执剑战杨戬 → 救七仙 → 造仙舟过海）
   const goal = G.nextGoal(state), gEl = $("goal");
   let html;
-  if (!goal.build) {
-    const tr = G.treasureOf(state);
-    html = `<b>法宝已觉醒：${tr ? tr.name : "神力归来"}</b><span>按 F 或点右下角「${tr ? tr.glyph : "法"}」键施展法宝，探索大岛！</span>`;
-  }
-  else if (goal.build === "仙灯") html = `<b>彩蛋：点亮仙灯（解锁法宝）</b><span>${lackText(G.costOf(state, "仙灯")) || "材料齐了！去木屋前点灯"}</span>`;
-  else {
-    const rem = G.remainingCost(state, goal.build);
+  if (goal.quest === "fill") {
+    const s = state.stats;
+    html = `<b>主线：执剑战二郎神 · 杨戬</b><span><em class="${s.hunger >= 98 ? "ok" : ""}">饱腹 ${Math.round(s.hunger)}/100</em><em class="${s.thirst >= 98 ? "ok" : ""}">水分 ${Math.round(s.thirst)}/100</em><em class="${s.stamina >= 98 ? "ok" : ""}">体力 ${Math.round(s.stamina)}/100</em></span><small>三项全满后，拿神剑去海滩东侧击败杨戬！</small>`;
+  } else if (goal.quest === "boss") {
+    html = `<b>主线：击败「二郎神 · 杨戬」</b><span><em class="ok">三元已满 · 神剑就绪</em></span><small>前往海滩东侧金光祭坛，按 J 挥砍 / F 放剑气！</small>`;
+  } else if (goal.quest === "rescue") {
+    html = `<b>主线：解救其余七位神仙（${(state.rescued || []).length}/7）</b><span><em>小地图青点为被困仙友</em></span><small>靠近封印阵按互动键或挥剑破阵解救！</small>`;
+  } else if (goal.quest === "ship") {
+    const rem = G.remainingCost(state, "仙舟");
     const parts = Object.entries(rem).filter(([, n]) => n > 0).map(([k, n]) => { const have = Math.min(n, state.inv[k] || 0); return `<em class="${have >= n ? "ok" : ""}">${k} ${have}/${n}</em>`; }).join("");
-    const pct = Math.round(G.buildProgress(state, goal.build) * 100);
-    html = `<b>目标：${goal.build === "篝火" ? "生篝火" : "盖" + goal.build}${pct ? " " + pct + "%" : ""}</b><span>${parts}</span><small>${goal.ready ? "材料够了，回海滩营地！" : "去 " + goal.where + " 找 " + goal.lack[0].item}</small>`;
+    const pct = Math.round(G.buildProgress(state, "仙舟") * 100);
+    html = `<b>主线：南岸码头造「大仙舟」${pct ? " " + pct + "%" : ""}</b><span>${parts}</span><small>${goal.ready ? "材料够了！去南岸码头投料造船" : "去 " + goal.where + " 找 " + goal.lack[0].item}</small>`;
+  } else if (goal.quest === "sail") {
+    html = `<b>终章：大仙舟落成 · 扬帆过海！</b><span><em class="ok">八仙已齐聚码头</em></span><small>走到南岸码头点「扬帆过海！」</small>`;
+  } else {
+    html = `<b>八仙过海 · 圆满功成</b><span>按 J 挥砍 · 按 F 施展法宝，自由探索仙岛！</span>`;
   }
   if (gEl._h !== html) { gEl.innerHTML = html; gEl._h = html; }
 }
@@ -880,6 +938,19 @@ function frame(now) {
   animals.update(dt, player, camera.position);
   atmosphere.update(rawDt, t, camera.position);
   treasures.update(dt, t, state, player);
+  const qRes = cam.mode === "play" && state ? quest.update(rawDt, t, state, player) : { bossHud: null };
+  const bb = $("bossBar");
+  if (qRes.bossHud) {
+    bb.hidden = false;
+    $("bossName").textContent = qRes.bossHud.name;
+    $("bossFill").style.width = Math.max(0, (qRes.bossHud.hp / qRes.bossHud.maxHp) * 100) + "%";
+    $("bossHpTxt").textContent = `${Math.ceil(qRes.bossHud.hp)} / ${qRes.bossHud.maxHp}`;
+  } else if (bb) bb.hidden = true;
+  if (qRes.sailing) {
+    player.char.root.position.set(player.x, player.y, player.z);
+    player.char.root.rotation.y = 0;
+    player.char.update(rawDt, 0);
+  }
   if (cam.mode === "play" && state) {
     const unlocked = G.isTreasureUnlocked(state);
     const rb = $("btnRelic"), sb = $("btnSlash");
@@ -1078,11 +1149,12 @@ function startPlay(cont) {
   for (const name of G.BUILD_ORDER) if (state.built[name]) world.setBuilt(name, false);
   for (const name in (state.progress || {})) world.setSiteProgress(name, G.buildProgress(state, name));
   player.y = heightAt(player.x, player.z);
+  quest.initForState(state);
   cam.mode = "play"; cam.yaw = player.h; cam.manual = 0;
   show("hud", true); updateHUD(); showJoy(joyEnabled);
   lastZone = null;
   if (!cont) {
-    bigTag("海滩", G.ZONES["海滩"].desc);
+    bigTag("神剑在手 · 决战杨戬", "补满饱腹、水分、体力，去海滩东侧击败二郎神救出众仙！");
     setTimeout(() => show("help", true), 1200);
   } else toast("欢迎回来，" + state.character);
 }
@@ -1094,8 +1166,8 @@ player.y = heightAt(player.x, player.z); player.char.root.position.set(player.x,
 cam.pos.set(0, 8, 50); cam.look.set(0, 3, 0);
 requestAnimationFrame((t) => { last = t; frame(t); });
 setTimeout(() => { show("loading", false); show("title", true); }, 50);
-window.__game = { state: () => state, player, cam, nodes, world, animals, treasures, THREE, renderer, tapAt, moveTo, goGather, quality, joy, env: { status: env.status, missing: env.missing }, joyEnabled: () => joyEnabled,
+window.__game = { state: () => state, player, cam, nodes, world, animals, treasures, quest, THREE, renderer, tapAt, moveTo, goGather, quality, joy, env: { status: env.status, missing: env.missing }, joyEnabled: () => joyEnabled,
   openBag, openBigMap, setTarget, siteAction, victory, save, castTreasure: () => treasures.cast(state, player, nodes, animals),
   skipIntro: () => { if (intro) { intro.t = 99; intro.line = STORY.length; if (intro.landed) intro.landT = 99; } } };
-$("btnVicOk").onclick = () => { sfx.click(); const v = $("victory"); v.classList.remove("on"); setTimeout(() => (v.hidden = true), 400); bigTag("继续探索吧", "还能去山洞、山腰找玉石、丹砂、雷木，点亮仙灯"); };
+$("btnVicOk").onclick = () => { sfx.click(); quest.resetFromSailing(player); const v = $("victory"); v.classList.remove("on"); setTimeout(() => (v.hidden = true), 400); bigTag("继续探索仙岛", "随时可以重游桃林、竹海、山洞与营地！"); };
 addEventListener("visibilitychange", () => { if (document.hidden) save(); });

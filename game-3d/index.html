@@ -66,6 +66,7 @@
   </div>
   <div id="zoneTag" class="zone-tag"></div>
   <div id="goal" class="goal"></div>
+  <div id="bossBar" class="bossbar" hidden><b id="bossName">二郎神 · 杨戬</b><div class="boss-track"><i id="bossFill"></i></div><span id="bossHpTxt">60 / 60</span></div>
   <button id="miniWrap" class="miniwrap" title="地图（点开看各区方向）"><canvas id="miniMap" width="140" height="140"></canvas><span>地图</span></button>
   <div id="targetArrow" class="tarrow" hidden><i>▲</i><span></span></div>
   <div id="joy" class="joy" hidden aria-label="移动摇杆"><div class="joy-base"><div class="joy-knob"></div></div></div>
@@ -100,9 +101,9 @@
 <div id="victory" hidden>
   <div id="vicPetals" class="petals"></div>
   <div class="vic-card">
-    <div class="vic-seal">安家</div>
-    <h2>小木屋盖好啦！</h2>
-    <p>八仙在荒岛上有了自己的家。<br>海风暖暖的，篝火噼啪响，今晚可以睡个好觉了。</p>
+    <div id="vicSeal" class="vic-seal">安家</div>
+    <h2 id="vicTitle">小木屋盖好啦！</h2>
+    <p id="vicDesc">八仙在荒岛上有了自己的家。<br>海风暖暖的，篝火噼啪响，今晚可以睡个好觉了。</p>
     <p id="vicStats" class="vic-stats"></p>
     <button id="btnVicOk" class="btn primary">继续探索小岛</button>
   </div>
@@ -120,7 +121,7 @@
     <li><b>目标</b>：左上角写着下一步做什么。先生篝火（枯枝×4、碎石×2），再搭简易棚，最后盖木屋。</li>
     <li><b>盖房</b>：营地旁有木桩围着的空地，带材料过去点「盖」，可以分几次放材料。</li>
     <li><b>地图</b>：点右上角的小地图，看各个地方在哪个方向。</li>
-    <li><b>法宝觉醒</b>：盖好木屋后点亮门前的「仙灯」彩蛋，吕洞宾的神剑与各位神仙法宝即可觉醒，按 F 或点右下角法宝键施展！</li>
+    <li><b>主线</b>：开局即拥有神剑（按 J 挥砍、按 F 施放法宝）！先将饱腹、水分、体力全部补满，即可执剑前往海滩东侧击败「二郎神 · 杨戬」，解救其余 7 位神仙，最后造仙舟扬帆过海！</li>
   </ul>
   <button class="btn primary" data-close="help">知道了</button>
 </div>
