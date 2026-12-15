@@ -574,9 +574,9 @@ function siteAction(name, fromKey) {
 function victory(mode = "cabin") {
   const v = $("victory"); if (!v) return;
   if (mode === "ship") {
-    $("vicSeal").textContent = "过海";
-    $("vicTitle").textContent = "八仙过海 · 圆满飞升！";
-    $("vicDesc").innerHTML = "力克二郎神、破阵救七仙，八仙重聚大仙舟，<br>乘风破浪扬帆过海，各显神通归位仙界！";
+    $("vicSeal").textContent = "天庭";
+    $("vicTitle").textContent = "八仙过海 · 抵达天庭！";
+    $("vicDesc").innerHTML = "力克二郎神、救出七仙、击溃三批海上强盗，<br>八仙乘大仙舟凯旋天庭，游戏圆满通关！";
   } else {
     $("vicSeal").textContent = "安家";
     $("vicTitle").textContent = "小木屋盖好啦！";
@@ -606,7 +606,7 @@ function refreshActions() {
         else { toast("已投料造仙舟：" + Object.entries(res.put).map(([k, n]) => k + "×" + n).join("、")); updateHUD(); save(); }
       };
     } else if (qi.kind === "sail") {
-      a1.textContent = "扬帆过海！";
+      a1.textContent = "登船 · 扬帆前往天庭！";
       a1.onclick = () => quest.startSailing(state, player);
     }
     return;
@@ -899,10 +899,17 @@ function updateMiniAndGoal(dt) {
       ar.querySelector("span").textContent = `${mapTarget.zone} · ${bearingWord(player.x, player.z, mapTarget.x, mapTarget.z)} ${Math.round(d)}米`;
     }
   } else ar.hidden = true;
-  // 目标栏（主线：三满执剑战杨戬 → 救七仙 → 造仙舟过海）
+  // 目标栏（主线：三满执剑战杨戬 → 救七仙 → 造仙舟 → 击溃 3 批海盗抵天庭）
   const goal = G.nextGoal(state), gEl = $("goal");
   let html;
-  if (goal.quest === "fill") {
+  if (quest.sailing) {
+    if (quest.pirateWave >= 4) {
+      html = `<b>凯旋天庭 · 三批海盗全灭！</b><span><em class="ok">大仙舟直冲南天门</em></span><small>八仙过海，功德圆满！</small>`;
+    } else {
+      const w = Math.max(1, quest.pirateWave);
+      html = `<b>前往天庭 · 迎战海盗（第 ${w}/3 批）</b><span><em>按 J 挥剑 / 按 F 放法宝击沉海盗船</em></span><small>打完 3 批海盗即可抵达天庭通关！</small>`;
+    }
+  } else if (goal.quest === "fill") {
     const s = state.stats;
     html = `<b>主线：执剑战二郎神 · 杨戬</b><span><em class="${s.hunger >= 98 ? "ok" : ""}">饱腹 ${Math.round(s.hunger)}/100</em><em class="${s.thirst >= 98 ? "ok" : ""}">水分 ${Math.round(s.thirst)}/100</em><em class="${s.stamina >= 98 ? "ok" : ""}">体力 ${Math.round(s.stamina)}/100</em></span><small>三项全满后，拿神剑去海滩东侧击败杨戬！</small>`;
   } else if (goal.quest === "boss") {
@@ -947,9 +954,11 @@ function frame(now) {
     $("bossHpTxt").textContent = `${Math.ceil(qRes.bossHud.hp)} / ${qRes.bossHud.maxHp}`;
   } else if (bb) bb.hidden = true;
   if (qRes.sailing) {
+    quest.updateDeckMovement(rawDt, player, keys, joy);
     player.char.root.position.set(player.x, player.y, player.z);
-    player.char.root.rotation.y = 0;
-    player.char.update(rawDt, 0);
+    player.char.root.rotation.y = player.h;
+    player.char.update(rawDt, player.speed);
+    cam.dist = Math.max(cam.dist, 13.5);
   }
   if (cam.mode === "play" && state) {
     const unlocked = G.isTreasureUnlocked(state);
@@ -989,7 +998,7 @@ function frame(now) {
   if (cam.mode === "select" && player.char) { player.char.update(dt, 0); player.char.root.rotation.y = player.h + Math.sin(t * 0.6) * 0.35; }
   if (cam.mode === "intro") updateIntro(dt);
   if (cam.mode === "play" && state) {
-    updatePlayer(dt);
+    if (!qRes.sailing) updatePlayer(dt);
     const sheltered = (!!state.built["简易棚"] && Math.hypot(player.x - SITES["简易棚"].x, player.z - SITES["简易棚"].z) < 2.8) || (atmosphere.nearestLandmark(player.x, player.z)?.id === "pavilion");
     const resting = player.resting && ((world.camp.lit && Math.hypot(player.x - world.camp.x, player.z - world.camp.z) < 3.4) || sheltered);
     const r = G.tick(state, dt * (resting ? 3 : 1), { moving: player.speed > 0.3, resting, sheltered });
@@ -1169,5 +1178,5 @@ setTimeout(() => { show("loading", false); show("title", true); }, 50);
 window.__game = { state: () => state, player, cam, nodes, world, animals, treasures, quest, THREE, renderer, tapAt, moveTo, goGather, quality, joy, env: { status: env.status, missing: env.missing }, joyEnabled: () => joyEnabled,
   openBag, openBigMap, setTarget, siteAction, victory, save, castTreasure: () => treasures.cast(state, player, nodes, animals),
   skipIntro: () => { if (intro) { intro.t = 99; intro.line = STORY.length; if (intro.landed) intro.landT = 99; } } };
-$("btnVicOk").onclick = () => { sfx.click(); quest.resetFromSailing(player); const v = $("victory"); v.classList.remove("on"); setTimeout(() => (v.hidden = true), 400); bigTag("继续探索仙岛", "随时可以重游桃林、竹海、山洞与营地！"); };
+$("btnVicOk").onclick = () => { sfx.click(); quest.resetFromSailing(player); cam.dist = isTouch ? 5.6 : 5.2; const v = $("victory"); v.classList.remove("on"); setTimeout(() => (v.hidden = true), 400); bigTag("继续探索仙岛", "随时可以重游桃林、竹海、山洞与营地！"); };
 addEventListener("visibilitychange", () => { if (document.hidden) save(); });
