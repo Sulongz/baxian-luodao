@@ -7,7 +7,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SERVER="${DEPLOY_SERVER:-baxian-deploy@154.12.60.227}"
-KEY="${DEPLOY_KEY:-$HOME/.ssh/baxian_deploy}"
+if [ -n "${DEPLOY_KEY:-}" ]; then
+  KEY="$DEPLOY_KEY"
+elif [ -f "$HOME/.ssh/baxian_deploy" ]; then
+  KEY="$HOME/.ssh/baxian_deploy"
+else
+  KEY="$HOME/.ssh/huiting_ed25519"
+fi
 SSH="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes"
 (cd game-3d && node test-3d.js | tail -1)
 bash game-3d/tools/make-dist.sh dist >/dev/null
