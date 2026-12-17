@@ -19,4 +19,4 @@ SSH="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes"
 bash game-3d/tools/make-dist.sh dist >/dev/null
 rsync -rlptz --delete --chmod=Da+rx,Fa+r -e "$SSH" game-3d/dist/ "$SERVER:"
 code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 https://66.huiting.cc/)
-echo "已发布：https://66.huiting.cc/ （HTTP $code）"
+echo "已发布：https://66.huiting.cc/ （HTTP ${code}）"
