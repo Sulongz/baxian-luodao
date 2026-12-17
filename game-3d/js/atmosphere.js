@@ -21,7 +21,7 @@ export function setupIBL(renderer, scene) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.16; // 轻度环境高光，不冲淡阴影层次
+    scene.environmentIntensity = 0.28; // 适度环境高光，立体层次分明、告别闷暗发平
     pmrem.dispose();
   } catch (e) {
     console.warn("IBL 环境贴图初始化跳过：", e?.message || e);
@@ -36,18 +36,19 @@ const ColorGradeShader = {
     void main(){
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 c = tex.rgb;
-      // 柔和 S 曲线对比度（告别发灰发平）
-      c = clamp((c - 0.5) * 1.09 + 0.5, 0.0, 1.0);
-      // 暖高光 / 冷阴影分色调（类塞尔达/原神通透感）
+      // 平滑胶片感 S 曲线（保护高光与暗部细节不裁切）
+      vec3 sc = c * c * (3.0 - 2.0 * c);
+      c = mix(c, sc, 0.20);
+      // 暖金高光 / 清透青绿阴影分色调（国风仙侠山水质感）
       float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      vec3 shadowTint = vec3(0.95, 0.99, 1.06);
-      vec3 highTint   = vec3(1.04, 1.01, 0.95);
-      c *= mix(shadowTint, highTint, smoothstep(0.15, 0.82, lum));
-      // 适度提饱和度 (+14%)
-      c = mix(vec3(lum), c, 1.14);
-      // 极轻电影暗角
+      vec3 shadowTint = vec3(0.95, 1.00, 1.05);
+      vec3 highTint   = vec3(1.03, 1.01, 0.96);
+      c *= mix(shadowTint, highTint, smoothstep(0.18, 0.80, lum));
+      // 适度提饱和度 (+12%)，避免生硬过饱和
+      c = mix(vec3(lum), c, 1.12);
+      // 轻柔四角暗角，画面通透不发脏
       vec2 d = vUv - 0.5;
-      c *= 1.0 - dot(d, d) * 0.28;
+      c *= 1.0 - dot(d, d) * 0.18;
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), tex.a);
     }`,
 };
@@ -234,16 +235,26 @@ export class AtmosphereSystem {
 
   _buildSunbeams() {
     if (this.quality === "low" || this.quality === "fast") return;
-    // 丁达尔斜射金光柱（密林、桃林、竹海）
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xfff0c2,
-      transparent: true,
-      opacity: 0.075,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    // 丁达尔斜射金光柱（软边缘菲涅尔 + 上下渐隐，消除硬几何圆锥边）
+    const makeBeamMat = () => new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(0xfff0c2) }, uOpacity: { value: 0.06 } },
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vView;
+        void main(){
+          vUv = uv;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying vec2 vUv; varying vec3 vN; varying vec3 vView;
+        void main(){
+          float edge = pow(abs(dot(normalize(vN), normalize(vView))), 2.2);
+          float vFade = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.68, vUv.y);
+          gl_FragColor = vec4(uColor, uOpacity * edge * vFade);
+        }`,
     });
-    const beamGeo = new THREE.CylinderGeometry(1.1, 3.2, 24, 12, 1, true);
+    const beamGeo = new THREE.CylinderGeometry(1.1, 3.2, 24, 16, 1, true);
     const spots = [
       [-94, -104], [-112, -96], [-86, -118], // 桃林
       [-28, -96], [-42, -118], [-18, -76],   // 密林
@@ -251,7 +262,7 @@ export class AtmosphereSystem {
       [4, -14], [-14, streamZ(-14)],         // 林缘/溪谷
     ];
     for (const [x, z] of spots) {
-      const m = new THREE.Mesh(beamGeo, beamMat.clone());
+      const m = new THREE.Mesh(beamGeo, makeBeamMat());
       const y = heightAt(x, z);
       m.position.set(x, y + 10.5, z);
       m.rotation.set(0.22, this.rnd() * 6, -0.26);
@@ -361,7 +372,9 @@ export class AtmosphereSystem {
       const d = Math.hypot(b.x - camPos.x, b.z - camPos.z);
       b.mesh.visible = dayVis > 0.05 && d < 95;
       if (b.mesh.visible) {
-        b.mesh.material.opacity = dayVis * (0.055 + 0.025 * Math.sin(t * 0.7 + b.phase));
+        const op = dayVis * (0.075 + 0.03 * Math.sin(t * 0.7 + b.phase));
+        if (b.mesh.material.uniforms?.uOpacity) b.mesh.material.uniforms.uOpacity.value = op;
+        else b.mesh.material.opacity = op;
       }
     }
 

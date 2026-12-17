@@ -28,6 +28,15 @@ export async function loadHQProps() {
 }
 
 const S = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8, ...o });
+const _slopeUp = new THREE.Vector3(0, 1, 0);
+const _slopeN = new THREE.Vector3();
+function alignToSlope(obj, x, z) {
+  const e = 0.4;
+  const dhx = (heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e);
+  const dhz = (heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e);
+  _slopeN.set(-dhx, 1, -dhz).normalize();
+  obj.quaternion.setFromUnitVectors(_slopeUp, _slopeN);
+}
 let glowTex;
 function glowTexture() {
   if (glowTex) return glowTex;
@@ -297,6 +306,7 @@ export class NodeManager {
     g.position.set(x, y, z);
     if (!tree) g.rotation.y = this.rnd() * 6.28;
     const ring = new THREE.Mesh(this.ringGeo, this.ringMat.clone()); ring.position.set(x, y + 0.06, z); ring.renderOrder = 3;
+    if (type !== "鱼") alignToSlope(ring, x, z);
     const sp = new THREE.Sprite(this.spriteMat.clone()); sp.scale.set(0.5, 0.5, 0.5); sp.position.set(x, y + (tree ? 2.2 : 1.1), z);
     const r = tree ? 1.1 : type === "野果" ? 0.9 : type === "鱼" ? 1.6 : 0.75;
     const hit = new THREE.Mesh(this.hitGeo, this.hitMat); hit.scale.setScalar(tree ? 1.4 : 1.0); hit.position.set(x, y + (tree ? 1.2 : 0.4), z);

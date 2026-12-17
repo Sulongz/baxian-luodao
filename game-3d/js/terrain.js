@@ -50,7 +50,7 @@ SPRING.z = streamZ(SPRING.x);
 export function streamBed(x) { return 2.3 + (Math.min(STREAM.x1, Math.max(POND.x, x)) - POND.x) * 0.02; }
 export const POND_LEVEL = streamBed(POND.x) + 0.1;
 // 溪谷古风拱桥 & 桃林凉亭（实体可踩踏表面坐标，与 atmosphere.js 模型完全对齐）
-export const BRIDGE = { x: -8, z: streamZ(-8), ry: 0.12, halfW: 1.52, halfL: 4.75, archH: 0.89 };
+export const BRIDGE = { x: -8, z: streamZ(-8), ry: 0.12, halfW: 1.56, halfL: 5.0, archH: 1.00 };
 export const PAVILION = { x: -98, z: -98, r: 3.9, floorH: 0.72 };
 // 礁石岸上的潮水坑
 export const TIDE_POOLS = [[92, 24, 2.8], [114, 15, 3.2], [134, 4, 2.8], [148, -14, 3.0], [156, -36, 2.8], [160, -64, 2.8], [156, -96, 2.6]];
@@ -151,12 +151,12 @@ export function heightAt(x, z) {
 // 实体建筑可踩踏表面高度（拱桥桥面、桃林凉亭石台）；不在建筑上返回 null
 export function bridgeHeightAt(x, z) {
   const dx = x - BRIDGE.x, dz = z - BRIDGE.z;
-  const c = Math.cos(-BRIDGE.ry), sn = Math.sin(-BRIDGE.ry);
+  const c = Math.cos(BRIDGE.ry), sn = Math.sin(BRIDGE.ry);
   const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
   if (Math.abs(lx) <= BRIDGE.halfW && Math.abs(lz) <= BRIDGE.halfL) {
     const t = Math.min(1, Math.abs(lz) / BRIDGE.halfL);
     const base = heightAt(BRIDGE.x, BRIDGE.z);
-    return base + 0.30 + BRIDGE.archH * (1 - t * t);
+    return base + 0.28 + BRIDGE.archH * (1 - t * t);
   }
   return null;
 }
@@ -262,8 +262,8 @@ export const PATHS = [
   [[1, -12], [16, -28], [34, -44], [52, -58], [62, -74], [68, -94], [72, -116]],
   // 溪边小路 → 山洞洞口
   [[-10, -52], [CAVE.x - CAVE.ax * 16, CAVE.z - CAVE.az * 16], [CAVE.x + CAVE.ax * 3, CAVE.z + CAVE.az * 3]],
-  // 溪谷西头水潭 → 西坡桃林
-  [[-8, -44], [-36, -38], [-72, -44], [POND.x + 15, POND.z + 2], [-102, -84], [-108, -110]],
+  // 溪谷西头水潭 → 西坡桃林（沿潭边缓坡绕行，不撞陡岸）
+  [[-8, -44], [-36, -38], [-72, -44], [POND.x + 21, POND.z - 2], [-102, -84], [-108, -110]],
 ];
 function segDist(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz;

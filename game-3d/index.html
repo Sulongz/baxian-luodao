@@ -10,8 +10,8 @@
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "./vendor/three/build/three.module.min.js",
+  "three/addons/": "./vendor/three/addons/"
 } }
 </script>
 </head>
@@ -74,6 +74,7 @@
   <div class="bottomright">
     <button id="btnAct" class="btn act" hidden></button>
     <button id="btnAct2" class="btn act" hidden></button>
+    <button id="btnAct3" class="btn act" hidden></button>
     <button id="btnUse" class="usebtn" hidden title="采集 / 生火">采</button>
     <button id="btnSlash" class="slashbtn" hidden title="挥砍攻击（快捷键 J）">斩</button>
     <button id="btnRelic" class="relicbtn" hidden title="施展觉醒法宝（快捷键 F）"><span id="relicGlyph">剑</span><em id="relicCd"></em></button>

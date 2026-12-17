@@ -4,10 +4,11 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   WORLD, heightAt, inland, surfaceMix, fbm, zoneAt, slopeAt, sstep, shoreZ, streamZ, streamBed, STREAM, POND, POND_LEVEL,
-  TIDE_POOLS, poolLevel, CAVE, caveLocal, caveFloor, MOUNT, pathDist, reefWeight, SPRING, PATHS,
+  TIDE_POOLS, poolLevel, CAVE, caveLocal, caveFloor, MOUNT, pathDist, reefWeight, SPRING, PATHS, BRIDGE, PAVILION,
 } from "./terrain.js";
 import { mulberry32 } from "./logic.js";
 import { addWind, fallbackParts } from "./env.js";
+import { buildSky, buildSeascape } from "./environment-effects.js";
 
 // 可砍的松树：林缘一排 + 密林里一些
 export const CHOP_SPOTS = [[-9, -4], [8, -6], [-14, -12], [13, -14], [-5, -18], [6, -24], [-18, -24], [18, -2],
@@ -37,14 +38,25 @@ function loadTex(url, srgb = false) {
 
 // 共享的风（草、树叶摇动）
 export const windUniforms = { uTime: { value: 0 } };
-// 挡镜头的树叶/洞顶：人和镜头之间的那一截做成镂空（半透明的感觉）
+// 挡镜头的树叶/洞顶：人和镜头之间的那一截用 4×4 Bayer 有序抖动柔和淡出（无棋盘格锯齿）
 export const occlusionUniforms = { uOccP: { value: new THREE.Vector3(0, -999, 0) }, uOccR: { value: 2.4 } };
+const BAYER_GLSL = `
+float orderedDither(vec2 p) {
+  vec2 c = mod(floor(p), 4.0);
+  float x0 = mod(c.x, 2.0), y0 = mod(c.y, 2.0);
+  float x1 = floor(c.x * 0.5), y1 = floor(c.y * 0.5);
+  float b0 = mod(x0 + y0, 2.0) * 2.0 + y0;
+  float b1 = mod(x1 + y1, 2.0) * 2.0 + y1;
+  return (b0 * 4.0 + b1 + 0.5) / 16.0;
+}`;
 const OCC_GLSL = `
   { vec3 oa = vOccW - cameraPosition; vec3 ob = uOccP - cameraPosition; float ol = dot(ob, ob);
     float ot = dot(oa, ob) / max(ol, 1e-3);
     if (ot > 0.02 && ot < 0.93) { float od = length(oa - ob * ot); float rr = uOccR * (0.55 + 0.45 * ot);
-      if (od < rr) { float ck = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0);
-        if (od < rr * 0.62 || ck < 1.0) discard; } } }`;
+      if (od < rr) {
+        float fade = smoothstep(rr * 0.25, rr, od);
+        if (fade < orderedDither(gl_FragCoord.xy)) discard;
+      } } }`;
 function addOcclusion(sh) {
   sh.uniforms.uOccP = occlusionUniforms.uOccP; sh.uniforms.uOccR = occlusionUniforms.uOccR;
   sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vOccW;")
@@ -54,7 +66,7 @@ function addOcclusion(sh) {
         ow = instanceMatrix * ow;
       #endif
         vOccW = (modelMatrix * ow).xyz; }`);
-  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vOccW; uniform vec3 uOccP; uniform float uOccR;")
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vOccW; uniform vec3 uOccP; uniform float uOccR;\n" + BAYER_GLSL)
     .replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>\n" + OCC_GLSL);
 }
 
@@ -196,73 +208,16 @@ function freshWaterMaterial(flow) {
   });
 }
 
-export function buildWorld(scene, quality, seed, env) {
+export function buildWorld(scene, quality, seed, env, opts = {}) {
   const Q = qualityConf(quality);
   const rnd = mulberry32(seed ^ 0x9e3779b9);
   const P = env?.parts || fallbackParts();
-  const world = { obstacles: [], updaters: [], choppable: [], parts: P, stats: { instanced: 0, chunks: 0 }, chunks: [], freshWater: [], nightK: 0 };
+  const directOutput = !opts.hasPostFX;
+  const world = { obstacles: [], updaters: [], choppable: [], parts: P, stats: { instanced: 0, chunks: 0 }, chunks: [], freshWater: [], nightK: 0, shadowSize: Q.shadow };
 
-  // ---------- 天空（大气散射 + 程序化国风手绘流云） ----------
-  const skyU = {
-    topColor: { value: new THREE.Color(0x2d74d6) },
-    midColor: { value: new THREE.Color(0x63b2ec) },
-    horizonColor: { value: new THREE.Color(0xdcf0f7) },
-    sunDir: { value: new THREE.Vector3(0.3, 0.6, 0.4).normalize() },
-    sunColor: { value: new THREE.Color(0xfff0c8) },
-    uTime: { value: 0 },
-    uNight: { value: 0 },
-  };
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(680, 40, 24),
-    new THREE.ShaderMaterial({
-      uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
-      vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix*vec4(position,1.0); gl_Position = projectionMatrix*p; gl_Position.z = gl_Position.w; }`,
-      fragmentShader: `uniform vec3 topColor; uniform vec3 midColor; uniform vec3 horizonColor; uniform vec3 sunDir; uniform vec3 sunColor; uniform float uTime; uniform float uNight; varying vec3 vDir;
-        float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-        float vn(vec2 p){
-          vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
-          return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y);
-        }
-        float cfbm(vec2 p){
-          float s = 0.0, a = 0.52;
-          for(int i=0;i<4;i++){ s += a * vn(p); p = p * 2.04 + vec2(17.1, 31.7); a *= 0.5; }
-          return s;
-        }
-        void main(){
-          vec3 dir = normalize(vDir);
-          float h = max(dir.y, 0.0);
-          // 三段式通透天空渐变（天顶深蓝 → 中天晴蓝 → 地平线暖雾）
-          vec3 c = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
-          c = mix(c, topColor, smoothstep(0.22, 0.85, h));
-          // 地平线大气瑞利泛光
-          c = mix(c, horizonColor * 1.08, exp(-h * 14.0) * 0.55);
-          if (dir.y < 0.0) c = mix(horizonColor * 0.92, midColor * 0.55, clamp(-dir.y * 3.0, 0.0, 1.0));
-          // 太阳本体 + 米氏散射金晕
-          float s = max(dot(dir, sunDir), 0.0);
-          c += sunColor * (pow(s, 750.0) * 3.2 + pow(s, 36.0) * 0.28 + pow(s, 5.0) * 0.16);
-          // 手绘感层叠流云（阳光金白顶面 + 冷紫蓝暗底）
-          if (dir.y > 0.03) {
-            vec2 cuv = dir.xz / (dir.y + 0.22) * 1.45 + vec2(uTime * 0.012, uTime * 0.004);
-            float n1 = cfbm(cuv);
-            float n2 = cfbm(cuv * 2.2 - vec2(uTime * 0.008, 0.0));
-            float cov = smoothstep(0.47, 0.76, n1 * 0.72 + n2 * 0.28);
-            float fade = smoothstep(0.03, 0.22, dir.y) * (1.0 - smoothstep(0.75, 0.98, dir.y));
-            float cl = cov * fade * (1.0 - uNight * 0.78);
-            float lit = clamp(0.45 + 0.55 * pow(s, 2.0) + (n1 - 0.5) * 0.5, 0.0, 1.0);
-            vec3 cDark = mix(midColor * 0.72, horizonColor * 0.82, 0.45);
-            vec3 cLit = mix(vec3(1.0, 0.99, 0.96), sunColor * 1.08, 0.42);
-            vec3 cloudCol = mix(cDark, cLit, smoothstep(0.25, 0.88, lit));
-            c = mix(c, cloudCol, cl * 0.88);
-          }
-          gl_FragColor = vec4(c, 1.0);
-        }`,
-    })
-  );
-  sky.renderOrder = -1; sky.frustumCulled = false;
-  scene.add(sky);
-  world.sky = sky; world.skyU = skyU;
-  world.updaters.push((dt, t) => { skyU.uTime.value = t; });
-  scene.fog = new THREE.Fog(0xd4ebf5, 55, 240);
+  // ---------- 天空（蓬莱青绿三层远山 + 晨昏流云 + 大气散射） ----------
+  buildSky(scene, world, quality, directOutput);
+  scene.fog = new THREE.Fog(0xe0f0ec, 64, 300);
   // 星星和月亮（夜里才看得见）
   {
     const n = 700, pos = new Float32Array(n * 3), r = mulberry32(seed + 99);
@@ -274,19 +229,23 @@ export function buildWorld(scene, quality, seed, env) {
     moon.scale.setScalar(34); moon.renderOrder = -1; scene.add(moon); world.moon = moon;
   }
 
-  // ---------- 光（暖金主光 + 冷青天空阴影对比，告别发灰发平） ----------
-  const hemi = new THREE.HemisphereLight(0x7ac4ff, 0x3b584c, 0.72);
+  // ---------- 光（暖金主光 + 冷青天空阴影对比 + 人物轮廓补光） ----------
+  const hemi = new THREE.HemisphereLight(0x7ac4ff, 0x3b584c, 0.78);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffe9c2, 3.05);
+  const sun = new THREE.DirectionalLight(0xffe9c2, 2.85);
   sun.position.set(36, 48, 28);
+  const shadowHalf = Q.shadow >= 2048 ? 34 : 30;
+  world.shadowHalf = shadowHalf;
   if (Q.shadow) {
     sun.castShadow = true;
     sun.shadow.mapSize.set(Q.shadow, Q.shadow);
-    const c = sun.shadow.camera; c.left = -30; c.right = 30; c.top = 30; c.bottom = -30; c.near = 1; c.far = 160;
-    sun.shadow.bias = -0.00045; sun.shadow.normalBias = 0.04;
+    const c = sun.shadow.camera; c.left = -shadowHalf; c.right = shadowHalf; c.top = shadowHalf; c.bottom = -shadowHalf; c.near = 1; c.far = 165;
+    sun.shadow.bias = -0.00035; sun.shadow.normalBias = 0.03;
   }
   scene.add(sun); scene.add(sun.target);
-  world.sun = sun; world.hemi = hemi;
+  const playerRimLight = new THREE.PointLight(0xffdfb0, 0.2, 9.0, 1.8);
+  scene.add(playerRimLight);
+  world.sun = sun; world.hemi = hemi; world.playerRimLight = playerRimLight;
 
   // ---------- 地形（两遍构建 + O(1) 高度/坡度缓存表，极大提速开局加载） ----------
   const W = WORLD.maxX - WORLD.minX, D = WORLD.maxZ - WORLD.minZ;
@@ -522,31 +481,9 @@ export function buildWorld(scene, quality, seed, env) {
     world.updaters.push((dt, t) => { for (const m of world.freshWater) m.uniforms.uTime.value = t; });
   }
 
-  // ---------- 远处的岛影、云 ----------
-  const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
-  for (const [x, z, s, sd] of [[-260, 240, 22, 1], [210, 265, 28, 2], [355, 140, 18, 3], [-355, 50, 20, 4], [385, -170, 25, 5], [-345, -345, 26, 6], [95, -425, 22, 7]]) {
-    const g = new THREE.IcosahedronGeometry(1, 4); const p = g.attributes.position; const cc = new Float32Array(p.count * 3);
-    for (let i = 0; i < p.count; i++) {
-      let vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-      const n = fbm(vx * 2 + sd * 7, vz * 2 + vy, 4);
-      const r = 0.8 + n * 0.5; vy = Math.max(vy, -0.05);
-      p.setXYZ(i, vx * r * 2.2, vy * r * (0.7 + n * 0.4), vz * r * 1.5);
-      const k = Math.min(1, Math.max(0, vy * 2.5)); const rock = n < 0.45 ? 0.5 : 0;
-      cc[i * 3] = 0.42 + 0.2 * rock - 0.1 * k; cc[i * 3 + 1] = 0.5 + 0.06 * k - 0.05 * rock; cc[i * 3 + 2] = 0.42 - 0.08 * k;
-    }
-    g.setAttribute("color", new THREE.BufferAttribute(cc, 3)); g.computeVertexNormals(); g.scale(s, s, s);
-    const m = new THREE.Mesh(g, farMat); m.position.set(x, -1.5, z); m.rotation.y = sd; scene.add(m);
-  }
-  const clouds = new THREE.Group();
+  // ---------- 远景：蓬莱云崖金顶、悬泉飞瀑、飘渺岚气与主峰山腰云带 ----------
+  buildSeascape(scene, world, quality, directOutput);
   const cloudTex = [cloudTexture(5), cloudTexture(9), cloudTexture(13)];
-  for (let i = 0; i < 18; i++) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex[i % 3], transparent: true, depthWrite: false, fog: false, opacity: 0.85 + rnd() * 0.15 }));
-    const a = rnd() * Math.PI * 2, r = 250 + rnd() * 100;
-    s.position.set(Math.cos(a) * r, 45 + rnd() * 50, Math.sin(a) * r);
-    const sc = 90 + rnd() * 70; s.scale.set(sc, sc * 0.45, 1);
-    s.renderOrder = -1; clouds.add(s);
-  }
-  scene.add(clouds); world.clouds = clouds;
   // 仙山主峰缠绕的流动山腰云雾带（远景仙侠大气层感）
   const mountMist = new THREE.Group();
   for (let i = 0; i < 16; i++) {
@@ -561,7 +498,6 @@ export function buildWorld(scene, quality, seed, env) {
   }
   scene.add(mountMist);
   world.updaters.push((dt, t) => {
-    clouds.rotation.y += dt * 0.004;
     for (const s of mountMist.children) {
       const u = s.userData;
       u.a += dt * u.sp;
@@ -589,10 +525,10 @@ export function buildWorld(scene, quality, seed, env) {
     if (wind) addWind(mat, wind, windUniforms.uTime);
     return mat;
   }
-  for (const v of ["a", "b", "c"]) { prepMat(P["pine_" + v + "_leaves"].material, 0.0025, { foliage: true, nearFade: true, occ: true }); prepMat(P["pine_" + v + "_trunk"].material, 0.0025, { occ: true }); }
-  prepMat(P.palm_leaves.material, 0.004, { foliage: true, nearFade: true, occ: true }); prepMat(P.palm_trunk.material, 0.004, { occ: true });
-  prepMat(P.broad_leaves.material, 0.003, { foliage: true, nearFade: true, occ: true }); prepMat(P.broad_trunk.material, 0.003, { occ: true });
-  prepMat(P.dead_trunk.material, 0, { occ: true });
+  for (const v of ["a", "b", "c"]) { prepMat(P["pine_" + v + "_leaves"].material, 0.0025, { foliage: true, nearFade: true, occ: true }); prepMat(P["pine_" + v + "_trunk"].material, 0.0025, { occ: false }); }
+  prepMat(P.palm_leaves.material, 0.004, { foliage: true, nearFade: true, occ: true }); prepMat(P.palm_trunk.material, 0.004, { occ: false });
+  prepMat(P.broad_leaves.material, 0.003, { foliage: true, nearFade: true, occ: true }); prepMat(P.broad_trunk.material, 0.003, { occ: false });
+  prepMat(P.dead_trunk.material, 0, { occ: false });
   prepMat(P.bush_a.material, 0.03, { foliage: true, nearFade: true }); prepMat(P.bush_b.material, 0.03, { foliage: true, nearFade: true });
   prepMat(P.grass_a.material, 0.3, { foliage: true }); prepMat(P.grass_b.material, 0.3, { foliage: true }); prepMat(P.fern.material, 0.08, { foliage: true });
 
@@ -633,6 +569,8 @@ export function buildWorld(scene, quality, seed, env) {
     if (Math.hypot(x - CAMP.x, z - CAMP.z) < 6 + pad) return true;
     for (const k in SITES) if (Math.hypot(x - SITES[k].x, z - SITES[k].z) < 6.5 + pad) return true;
     if (Math.hypot(x - 1, z - 22) < 4 + pad) return true;
+    if (Math.hypot(x - BRIDGE.x, z - BRIDGE.z) < 6.4 + pad) return true;
+    if (Math.hypot(x - PAVILION.x, z - PAVILION.z) < PAVILION.r + 1.8 + pad) return true;
     if (inStream(x, z, 3.6 + pad)) return true;
     if (Math.hypot(x - POND.x, z - POND.z) < POND.r + 2 + pad) return true;
     if (caveClear(x, z, 1.5 + pad)) return true;
@@ -765,7 +703,7 @@ export function buildWorld(scene, quality, seed, env) {
   // 灌木
   const bushSpots = scatter(Math.round(520 * Q.bushes), LAND, (x, z) => {
     const d = inland(x, z), zn = zoneOf(x, z);
-    if (d < 14 || pathDist(x, z) < 3 || clearing(x, z) || nearChop(x, z, 1.8) || fastSlope(x, z) > 0.7) return false;
+    if (d < 14 || pathDist(x, z) < 3.6 || clearing(x, z) || nearChop(x, z, 1.8) || fastSlope(x, z) > 0.7) return false;
     return rnd() < ({ "密林": 1, "林缘": 0.8, "溪谷": 0.8, "山脚": 0.5, "山腰": 0.3, "山洞": 0.4 }[zn] || 0.15);
   }, 2.2);
   const bushL = { a: [], b: [] };
@@ -773,6 +711,7 @@ export function buildWorld(scene, quality, seed, env) {
     const s = 0.55 + rnd() * 0.7, d = inland(x, z);
     const c = d > 30 ? new THREE.Color(0.78 + rnd() * 0.15, 0.85 + rnd() * 0.15, 0.75 + rnd() * 0.15) : new THREE.Color(0.95 + rnd() * 0.1, 0.95 + rnd() * 0.08, 0.75 + rnd() * 0.12);
     (rnd() < 0.55 ? bushL.a : bushL.b).push({ x, z, y: fastH(x, z) - 0.12, ry: rnd() * 6.28, s: s * 1.1, sy: s * (0.85 + rnd() * 0.3), c });
+    if (s > 0.78) world.obstacles.push({ x, z, r: 0.45 * s });
   }
   instances(P.bush_a, bushL.a); instances(P.bush_b, bushL.b);
 
@@ -807,7 +746,7 @@ export function buildWorld(scene, quality, seed, env) {
     let x, z;
     if (rnd() < 0.7) { x = STREAM.x0 + rnd() * (STREAM.x1 - STREAM.x0); z = streamZ(x) + (rnd() < 0.5 ? -1 : 1) * (2.7 + rnd() * 1.4); }
     else { const a = rnd() * 6.28, r = POND.r + 0.6 + rnd() * 1.8; x = POND.x + Math.cos(a) * r; z = POND.z + Math.sin(a) * r; }
-    if (onPath(x, z)) continue;
+    if (onPath(x, z) || Math.hypot(x - BRIDGE.x, z - BRIDGE.z) < 6.6) continue;
     const s = 0.8 + rnd() * 0.4;
     grassL.a.push({ x, z, y: fastH(x, z) - 0.05, ry: rnd() * 6.28, s: s * 0.8, sy: s * (1.8 + rnd() * 0.8), c: new THREE.Color(0.95 + rnd() * 0.1, 1.0, 0.7 + rnd() * 0.1) });
   }
@@ -1192,30 +1131,42 @@ export function buildWorld(scene, quality, seed, env) {
 
 // 每个区的气氛：雾远近、颜色偏一点、亮度
 export const MOODS = {
-  "海滩": { near: 50, far: 230, tint: 0xfff4dc, tk: 0.0, light: 1 },
-  "林缘": { near: 42, far: 195, tint: 0xd8ecd0, tk: 0.12, light: 0.97 },
-  "溪谷": { near: 34, far: 170, tint: 0xd6f0ea, tk: 0.22, light: 0.95 },
-  "密林": { near: 20, far: 125, tint: 0x9fc29a, tk: 0.3, light: 0.82 },
-  "桃林": { near: 36, far: 185, tint: 0xffdce6, tk: 0.2, light: 1.02 },
-  "竹海": { near: 26, far: 145, tint: 0xc2e6c8, tk: 0.25, light: 0.9 },
-  "礁石岸": { near: 55, far: 240, tint: 0xd8eef6, tk: 0.1, light: 1.03 },
-  "山脚": { near: 46, far: 215, tint: 0xe6e4dc, tk: 0.08, light: 1 },
-  "山洞": { near: 8, far: 60, tint: 0x40584e, tk: 0.5, light: 0.55 },
-  "山腰": { near: 60, far: 260, tint: 0xe8f0fa, tk: 0.12, light: 1.05 },
+  "海滩": { near: 64, far: 300, tint: 0xfff4dc, tk: 0.0, light: 1 },
+  "林缘": { near: 50, far: 240, tint: 0xd8ecd0, tk: 0.12, light: 0.97 },
+  "溪谷": { near: 42, far: 210, tint: 0xd6f0ea, tk: 0.22, light: 0.95 },
+  "密林": { near: 24, far: 145, tint: 0x9fc29a, tk: 0.28, light: 0.84 },
+  "桃林": { near: 46, far: 230, tint: 0xffdce6, tk: 0.18, light: 1.02 },
+  "竹海": { near: 32, far: 175, tint: 0xc2e6c8, tk: 0.22, light: 0.92 },
+  "礁石岸": { near: 68, far: 310, tint: 0xd8eef6, tk: 0.1, light: 1.03 },
+  "山脚": { near: 56, far: 260, tint: 0xe6e4dc, tk: 0.08, light: 1 },
+  "山洞": { near: 8, far: 60, tint: 0x40584e, tk: 0.5, light: 0.58 },
+  "山腰": { near: 70, far: 320, tint: 0xe8f0fa, tk: 0.12, light: 1.05 },
 };
 
 const C = (h) => new THREE.Color(h);
 const KEYS = [
-  [0.0,  C(0x0b1630), C(0x1f3154), 0.28, 0.28],
-  [0.2,  C(0x192c54), C(0x7d627d), 0.45, 0.40],
-  [0.27, C(0x3a76cc), C(0xf7b880), 1.95, 0.62],
-  [0.35, C(0x2870d8), C(0xccebf8), 3.05, 0.74],
-  [0.65, C(0x2870d8), C(0xd2eef8), 3.05, 0.74],
-  [0.75, C(0x3f60b2), C(0xf59d68), 2.15, 0.62],
-  [0.82, C(0x1a2852), C(0x6e5274), 0.45, 0.38],
-  [1.0,  C(0x0b1630), C(0x1f3154), 0.28, 0.28],
+  [0.0,  C(0x0b1630), C(0x1f3154), 0.28, 0.30],
+  [0.2,  C(0x192c54), C(0x7d627d), 0.45, 0.42],
+  [0.27, C(0x346ec0), C(0xf8be84), 1.95, 0.66],
+  [0.35, C(0x2268b8), C(0xe0f0ec), 2.85, 0.80],
+  [0.65, C(0x2268b8), C(0xe2f2ee), 2.85, 0.80],
+  [0.75, C(0x3a5aa8), C(0xf49b62), 2.10, 0.66],
+  [0.82, C(0x1a2852), C(0x6e5274), 0.45, 0.40],
+  [1.0,  C(0x0b1630), C(0x1f3154), 0.28, 0.30],
 ];
 const _tint = new THREE.Color();
+const _sUp = new THREE.Vector3(0, 1, 0), _sRight = new THREE.Vector3(), _sCamUp = new THREE.Vector3(), _sSnap = new THREE.Vector3();
+function snapShadow(focus, dir, shadowSize, shadowHalf = 30) {
+  if (!shadowSize) return focus;
+  const texel = (shadowHalf * 2) / shadowSize;
+  _sRight.crossVectors(_sUp, dir);
+  if (_sRight.lengthSq() < 1e-6) _sRight.set(1, 0, 0); else _sRight.normalize();
+  _sCamUp.crossVectors(dir, _sRight).normalize();
+  const u = Math.round(focus.dot(_sRight) / texel) * texel;
+  const v = Math.round(focus.dot(_sCamUp) / texel) * texel;
+  const w = focus.dot(dir);
+  return _sSnap.set(0, 0, 0).addScaledVector(_sRight, u).addScaledVector(_sCamUp, v).addScaledVector(dir, w);
+}
 // 日夜：t 0..1；mood 是平滑过的区域气氛 {near, far, tint(Color), tk, light}
 export function applyDaylight(world, scene, t, focus, mood) {
   let a = KEYS[0], b = KEYS[1];
@@ -1224,33 +1175,40 @@ export function applyDaylight(world, scene, t, focus, mood) {
   const top = a[1].clone().lerp(b[1], k), hor = a[2].clone().lerp(b[2], k);
   let sunI = a[3] + (b[3] - a[3]) * k, hemiI = a[4] + (b[4] - a[4]) * k;
   const lightK = mood ? mood.light : 1;
+  const ang = (t - 0.25) * Math.PI * 2;
+  const night = t < 0.22 || t > 0.8;
+  world.nightK = Math.max(0, Math.min(1, t < 0.5 ? (0.27 - t) / 0.07 : (t - 0.77) / 0.07));
+  const warmK = Math.max(0, 1 - Math.abs(t - 0.27) / 0.09, 1 - Math.abs(t - 0.75) / 0.09);
   world.skyU.topColor.value.copy(top); world.skyU.horizonColor.value.copy(hor);
-  if (world.skyU.midColor) world.skyU.midColor.value.copy(top).lerp(hor, 0.48);
+  if (world.skyU.midColor) world.skyU.midColor.value.copy(top).lerp(hor, 0.52);
   if (world.skyU.uNight) world.skyU.uNight.value = world.nightK;
+  if (world.skyU.uWarm) world.skyU.uWarm.value = warmK;
   scene.fog.color.copy(hor);
   if (mood) {
     _tint.copy(mood.tint).multiplyScalar(Math.min(1, hemiI / 1.1) * 0.9 + 0.1);
     scene.fog.color.lerp(_tint, mood.tk);
     scene.fog.near = mood.near; scene.fog.far = mood.far;
   }
-  const ang = (t - 0.25) * Math.PI * 2;
-  const night = t < 0.22 || t > 0.8;
-  world.nightK = Math.max(0, Math.min(1, t < 0.5 ? (0.27 - t) / 0.07 : (t - 0.77) / 0.07));
   const dir = night ? new THREE.Vector3(-0.3, 0.8, 0.3) : new THREE.Vector3(Math.cos(ang) * 0.8, Math.max(0.15, Math.sin(ang)), 0.45);
   dir.normalize();
   world.skyU.sunDir.value.copy(dir);
   world.sun.intensity = sunI * lightK;
   world.sun.color.set(night ? 0x9ab4f0 : (sunI < 2.3 ? 0xffb470 : 0xffe8be));
   world.skyU.sunColor.value.copy(world.sun.color).multiplyScalar(night ? 0.2 : 1);
-  world.hemi.intensity = hemiI * (0.55 + 0.45 * lightK);
+  world.hemi.intensity = hemiI * (0.58 + 0.42 * lightK);
   world.hemi.color.set(night ? 0x3b5280 : (sunI < 2.3 ? 0x8ea6e6 : 0x76c2ff));
-  world.hemi.groundColor.set(night ? 0x16202c : 0x39584a);
-  world.sun.position.copy(focus).addScaledVector(dir, 60);
-  world.sun.target.position.copy(focus);
+  world.hemi.groundColor.set(night ? 0x16202c : 0x426152);
+  const sf = snapShadow(focus, dir, world.shadowSize, world.shadowHalf);
+  world.sun.position.copy(sf).addScaledVector(dir, 60);
+  world.sun.target.position.copy(sf);
+  if (world.playerRimLight) {
+    world.playerRimLight.position.set(focus.x, focus.y + 1.85, focus.z);
+    world.playerRimLight.intensity = 0.22 + Math.max(world.nightK * 1.45, Math.max(0, 1 - lightK) * 2.4);
+  }
   world.waterU.uSunDir.value.copy(dir);
   world.waterU.uSky.value.copy(hor);
   world.waterU.uSunCol.value.copy(world.sun.color).multiplyScalar(night ? 0.3 : 1);
-  const wl = 0.45 + Math.min(1, sunI / 2.4) * 0.55;
+  const wl = 0.24 + Math.min(1, sunI / 2.4) * 0.76;
   world.waterU.uLight.value = wl;
   for (const m of world.freshWater) {
     m.uniforms.uSky.value.copy(hor);

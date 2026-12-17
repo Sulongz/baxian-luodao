@@ -2,7 +2,7 @@
 export const CHARACTERS = {
   "吕洞宾": { id: "lvdongbin", title: "剑仙", trait: "伐木更快，同样时间多得木材", bonus: { chop_wood: 1.5 }, start_item: "褪光的木剑" },
   "铁拐李": { id: "tieguaili", title: "拐仙", trait: "采药更丰，野菜蘑菇更好采", bonus: { forage_herb: 1.5 }, start_item: "空瘪的葫芦" },
-  "汉钟离": { id: "hanzhongli", title: "扇仙", trait: "生火和熔炼更快更稳", bonus: { fire_craft: 1.5 }, start_item: "无风的蒲扇" },
+  "汉钟离": { id: "hanzhongli", title: "扇仙", trait: "生火更省材料，篝火烤食双份产出", bonus: { fire_craft: 1.5 }, start_item: "无风的蒲扇" },
   "张果老": { id: "zhangguolao", title: "驴仙", trait: "负重更高，走得远不那么累", bonus: { carry: 1.5, move_stamina: 0.7 }, start_item: "纸驴残片" },
   "何仙姑": { id: "hexiangu", title: "花仙", trait: "采果种植更丰", bonus: { forage_plant: 1.5 }, start_item: "枯萎的莲花" },
   "蓝采和": { id: "lancaihe", title: "歌仙", trait: "收织物、拆用破布更顺手", bonus: { fiber: 1.5 }, start_item: "空花篮" },
@@ -223,7 +223,8 @@ export function canCraft(state, name) {
 }
 export function costOf(state, name) {
   const r = RECIPES[name];
-  const mult = r.result ? 1 : bonusOf(state, "build_cost");
+  const fireDisc = !r.result && r.skill === "fire_craft" && bonusOf(state, "fire_craft") > 1 ? 1 / bonusOf(state, "fire_craft") : 1;
+  const mult = r.result ? 1 : bonusOf(state, "build_cost") * fireDisc;
   const out = {};
   for (const [k, n] of Object.entries(r.need)) out[k] = Math.max(1, Math.ceil(n * mult));
   return out;
@@ -264,8 +265,32 @@ export function craft(state, name) {
   const r = RECIPES[name];
   if (!r.result) return contribute(state, name);
   for (const [k, n] of Object.entries(costOf(state, name))) removeItem(state, k, n);
-  for (const [k, n] of Object.entries(r.result)) addItem(state, k, n);
-  return { ok: true };
+  const mult = r.req === "篝火" && bonusOf(state, "fire_craft") > 1 ? 2 : 1;
+  const got = {};
+  for (const [k, n] of Object.entries(r.result)) { addItem(state, k, n * mult); got[k] = n * mult; }
+  return { ok: true, got };
+}
+export function craftAll(state, name) {
+  const r = RECIPES[name];
+  if (!r || !r.result) return { ok: false, count: 0, got: {}, reason: "不能批量制作" };
+  let count = 0; const got = {};
+  while (canCraft(state, name)) {
+    const res = craft(state, name);
+    if (!res.ok) break;
+    count++;
+    for (const [k, n] of Object.entries(res.got || r.result)) got[k] = (got[k] || 0) + n;
+  }
+  return count ? { ok: true, count, got } : { ok: false, count: 0, got, reason: "材料不够" };
+}
+export function sleepToDawn(state) {
+  if (!state || (!state.built["简易棚"] && !state.built["木屋"])) return { ok: false, reason: "先搭好简易棚或木屋才能安心睡到天亮" };
+  if (state.time >= 0.27) state.day += 1;
+  state.time = 0.27;
+  state.stats.stamina = STATS_MAX;
+  state.stats.hunger = Math.max(25, Math.min(state.stats.hunger, state.stats.hunger - 10));
+  state.stats.thirst = Math.max(25, Math.min(state.stats.thirst, state.stats.thirst - 12));
+  clampStats(state);
+  return { ok: true, day: state.day };
 }
 // 下一步该做什么（主线：三满执剑战杨戬 → 解救七仙 → 造船过海）
 export function nextGoal(state) {
@@ -302,8 +327,14 @@ export function tick(state, dt, { moving = false, resting = false, sheltered = f
   const coat = state.built && state.built["皮毛大衣"];
   state.stats.hunger -= dt * (coat ? 0.075 : 0.12);
   state.stats.thirst -= dt * 0.16;
-  if (moving) state.stats.stamina -= dt * (coat ? 0.14 : 0.25) * bonusOf(state, "move_stamina");
-  else state.stats.stamina += dt * (resting ? (sheltered ? 3.4 : 2.4) : 0.6) * (state.stats.hunger > 10 && state.stats.thirst > 10 ? 1 : 0.2);
+  const starving = state.stats.hunger <= 0 || state.stats.thirst <= 0;
+  if (starving) {
+    state.stats.stamina -= dt * (moving ? 1.8 : resting ? 0.2 : 1.6);
+  } else if (moving) {
+    state.stats.stamina -= dt * (coat ? 0.14 : 0.25) * bonusOf(state, "move_stamina");
+  } else {
+    state.stats.stamina += dt * (resting ? (sheltered ? 3.4 : 2.4) : 0.6) * (state.stats.hunger > 10 && state.stats.thirst > 10 ? 1 : 0.2);
+  }
   clampStats(state);
   return { newDay };
 }
@@ -316,6 +347,7 @@ export function clockText(t) {
 }
 
 export const SAVE_KEY = "baxian-luodao-3d-v1";
+export const LEGACY_SAVE_KEY = "baxian-luodao-3d-v0";
 export function serialize(state) { return JSON.stringify(state); }
 export function deserialize(str) {
   try {

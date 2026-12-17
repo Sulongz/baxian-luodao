@@ -13,12 +13,15 @@ import { AnimalManager } from "./animals.js";
 import { TreasureSystem } from "./treasures.js";
 import { setupIBL, setupPostFX, AtmosphereSystem } from "./atmosphere.js";
 import { QuestSystem } from "./quest.js";
+import { createNavigator } from "./navigation.js";
+import { createStorage } from "./storage.js";
 
 const $ = (id) => document.getElementById(id);
+const storage = createStorage();
 const isTouch = matchMedia("(pointer: coarse)").matches;
 let joyEnabled = isTouch; // 触屏才显示摇杆；电脑上第一次用手指点屏幕也会打开
 const QKEY = "baxian-luodao-3d-quality";
-let quality = localStorage.getItem(QKEY) || (isTouch ? "medium" : "high");
+let quality = storage.get(QKEY) || (isTouch ? "medium" : "high");
 const PR_CAP = { fast: 1, low: 1, medium: 1.5, high: 2 }[quality] || 1.5;
 
 // ---------- 渲染器 ----------
@@ -53,12 +56,14 @@ function resize() {
 }
 addEventListener("resize", resize); resize();
 
-// ---------- 存档 ----------
-let state = G.deserialize(localStorage.getItem(G.SAVE_KEY) || "");
+// ---------- 存档（主档+自动校验备份） ----------
+const loadedSave = storage.read();
+let state = loadedSave.state;
 const seed = state ? state.seed : (Math.random() * 1e9) | 0;
 $("loadMsg").textContent = quality === "fast" ? "极速加载仙岛……" : "正在搭仙岛……（海滩、桃林、竹海、溪谷、密林、山洞、古亭）";
 const env = quality === "fast" ? await loadEnv() : (await Promise.all([loadEnv(), loadHQProps()]))[0];
-const world = buildWorld(scene, quality, seed, env);
+const world = buildWorld(scene, quality, seed, env, { hasPostFX: !!postFX });
+const nav = createNavigator(world.obstaclesNear, walkable);
 const nodes = new NodeManager(scene, world, seed + 17);
 const animals = new AnimalManager(scene, world, seed + 53, { shadows: !!QC.shadow });
 const atmosphere = new AtmosphereSystem(scene, world, quality, seed + 89);
@@ -145,7 +150,7 @@ function puff(pos, color, n = 8, spread = 1, up = 1, size = 0.5, life = 1.0, add
 
 // ---------- 玩家 ----------
 const SPAWN = { x: 1, z: 22, h: Math.PI };
-const player = { x: SPAWN.x, z: SPAWN.z, y: 0, h: SPAWN.h, speed: 0, target: null, task: null, busy: 0, char: null, vy: 0 };
+const player = { x: SPAWN.x, z: SPAWN.z, y: 0, h: SPAWN.h, speed: 0, target: null, path: [], task: null, busy: 0, char: null, vy: 0, restDrop: 0 };
 function setCharacter(name) {
   if (player.char) { scene.remove(player.char.root); player.char.dispose(); }
   player.char = new Character(name, { shadows: !!QC.shadow });
@@ -153,7 +158,7 @@ function setCharacter(name) {
 }
 
 // ---------- 镜头 ----------
-const cam = { yaw: Math.PI, dist: isTouch ? 5.6 : 5.2, pitch: 0.36, manual: 0, mode: "title", pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const cam = { yaw: Math.PI, dist: isTouch ? 5.6 : 5.2, pitch: 0.36, slopeBias: 0, manual: 0, mode: "title", pos: new THREE.Vector3(), look: new THREE.Vector3() };
 const fwd = (h) => new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
 function angDiff(a, b) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
 
@@ -184,7 +189,11 @@ function updateCamera(dt) {
       if (rate > 0) cam.yaw += angDiff(cam.yaw, player.h) * (1 - Math.exp(-dt * rate));
     }
     const f = fwd(cam.yaw);
-    let horiz = Math.cos(cam.pitch) * cam.dist; const vert = Math.sin(cam.pitch) * cam.dist;
+    const aheadH = groundHeightAt(p.x + f.x * 2.5, p.z + f.z * 2.5) - p.y;
+    const wantSlope = THREE.MathUtils.clamp(aheadH * 0.12, -0.14, 0.22);
+    cam.slopeBias += (wantSlope - cam.slopeBias) * Math.min(1, dt * 4);
+    const effPitch = THREE.MathUtils.clamp(cam.pitch + cam.slopeBias, 0.12, 0.92);
+    let horiz = Math.cos(effPitch) * cam.dist; const vert = Math.sin(effPitch) * cam.dist;
     // 镜头别钻进身后的树冠：身后有树就把镜头拉近一点
     for (const o of world.obstaclesNear(p.x, p.z)) {
       if (!o.crown) continue;
@@ -229,6 +238,7 @@ function badge(name) { const it = G.ITEMS[name] || { glyph: name[0], color: "#88
 function updateHUD() {
   const s = state.stats;
   for (const [id, v] of [["barH", s.hunger], ["barT", s.thirst], ["barS", s.stamina]]) { $(id).style.width = v + "%"; $(id).parentElement.classList.toggle("low", v < 20); }
+  $("hud").classList.toggle("low-warn", s.hunger < 20 || s.thirst < 20);
   $("dayTxt").textContent = "第" + state.day + "天"; $("timeTxt").textContent = G.clockText(state.time);
   const n = Object.values(state.inv).reduce((a, b) => a + b, 0); $("bagCount").textContent = n;
 }
@@ -305,7 +315,7 @@ $("btnMusic").onclick = () => { initAudio(); setMusicMuted(!isMusicMuted()); $("
 $("btnQ").onclick = () => {
   const order = ["fast", "low", "medium", "high"], names = { fast: "极速", low: "流畅", medium: "均衡", high: "精细" };
   const nq = order[(order.indexOf(quality) + 1) % order.length];
-  save(); localStorage.setItem(QKEY, nq); toast("画质换成「" + names[nq] + "」，重新载入……"); setTimeout(() => location.reload(), 500);
+  save(); storage.set(QKEY, nq); toast("画质换成「" + names[nq] + "」，重新载入……"); setTimeout(() => location.reload(), 500);
 };
 
 // 世界坐标 -> 屏幕
@@ -340,7 +350,9 @@ function setLabels(list) {
     const s = toScreen(L.x, L.y, L.z);
     if (!s.vis) { d.style.display = "none"; return; }
     d.style.display = "block"; d.className = "wlabel" + (L.camp ? " camp" : "") + (L.cls ? " " + L.cls : ""); d.textContent = L.text;
-    d.style.left = s.x + "px"; d.style.top = s.y + "px";
+    const lx = Math.max(56, Math.min(innerWidth - 56, s.x));
+    const ly = Math.max(82, Math.min(innerHeight - 96, s.y));
+    d.style.left = lx + "px"; d.style.top = ly + "px";
   });
 }
 
@@ -385,6 +397,10 @@ function pickGround() {
   }
   return null;
 }
+function planPath(gx, gz, stop = 0.2) {
+  const pts = nav.route(player, { x: gx, z: gz }, stop);
+  player.path = Array.isArray(pts) && pts.length ? pts : [];
+}
 function moveTo(p, silent) {
   let x = p.x, z = p.z;
   if (!walkable(x, z)) { // 往回找最近可走的地方
@@ -394,11 +410,16 @@ function moveTo(p, silent) {
     if (!ok) { if (!silent) toast("那边过不去"); return; }
   }
   player.target = { x, z }; player.task = null;
+  planPath(x, z, 0.2);
   clickMark.position.set(x, Math.max(groundHeightAt(x, z), 0) + 0.05, z); clickMark.material.opacity = 0.9; clickMark.scale.setScalar(1.4);
 }
-function goGather(n) { player.task = { node: n }; player.target = null; }
-function goCamp() { player.task = { camp: true }; player.target = null; }
-function goSite(name) { player.task = { site: name }; player.target = null; }
+function goGather(n) { player.task = { node: n }; player.target = null; planPath(n.x, n.z, n.r + 0.55); }
+function goCamp() { player.task = { camp: true }; player.target = null; planPath(world.camp.x, world.camp.z, 1.9); }
+function goSite(name) {
+  player.task = { site: name }; player.target = null;
+  const sp = sitePos(name), stop = name === "木屋" ? 4.0 : name === "仙灯" ? 1.4 : 2.8;
+  planPath(sp.x, sp.z, stop);
+}
 function interactNearest() {
   if (player.busy) return;
   const qi = quest.nearestInteract(state, player.x, player.z);
@@ -587,8 +608,23 @@ function victory(mode = "cabin") {
   const box = $("vicPetals"); box.innerHTML = "";
   for (let i = 0; i < 26; i++) { const d = document.createElement("i"); d.style.left = Math.random() * 100 + "%"; d.style.animationDelay = (Math.random() * 3).toFixed(2) + "s"; d.style.animationDuration = (4 + Math.random() * 3).toFixed(2) + "s"; box.appendChild(d); }
 }
+let sleeping = false;
+function doSleepToDawn() {
+  if (sleeping || faint) return;
+  const r = G.sleepToDawn(state);
+  if (!r.ok) { sfx.deny(); toast(r.reason); return; }
+  sleeping = true; player.resting = false; player.target = null; player.task = null; player.path = [];
+  sfx.flute();
+  const f = $("fade"); f.classList.add("dark", "on");
+  setTimeout(() => {
+    f.classList.remove("on"); setTimeout(() => f.classList.remove("dark"), 600);
+    bigTag(`第${state.day}天 · 晨曦`, "睡了个好觉，体力全满，精神抖擞！");
+    save(); updateHUD(); sleeping = false;
+  }, 900);
+}
 function refreshActions() {
-  const a1 = $("btnAct"), a2 = $("btnAct2");
+  const a1 = $("btnAct"), a2 = $("btnAct2"), a3 = $("btnAct3");
+  if (a3) a3.hidden = true;
   const qi = quest.nearestInteract(state, player.x, player.z);
   if (qi) {
     a1.hidden = false; a1.disabled = false; a2.hidden = true;
@@ -648,9 +684,11 @@ function refreshActions() {
     a1.onclick = () => siteAction(st.name, true);
     return;
   }
+  const hasBed = !!(state.built["简易棚"] || state.built["木屋"]);
   if (shed && !nearCamp) {
     a1.hidden = true; a2.hidden = false; a2.textContent = player.resting ? "起身" : "棚下歇一会";
     a2.onclick = () => { player.resting = !player.resting; toast(player.resting ? "在棚下歇着，体力回得快" : "起来干活"); };
+    if (a3 && hasBed) { a3.hidden = false; a3.disabled = sleeping; a3.textContent = "睡到天亮"; a3.onclick = doSleepToDawn; }
     return;
   }
   if (!nearCamp) { a1.hidden = a2.hidden = true; return; }
@@ -663,9 +701,17 @@ function refreshActions() {
     const raw = G.RAW_MEATS.find((k) => state.inv[k] > 0) || null;
     const canCoat = !state.built["皮毛大衣"] && G.canCraft(state, "皮毛大衣");
     if (raw) {
-      const cooked = G.ITEMS["烤" + raw];
-      a1.hidden = false; a1.disabled = false; a1.textContent = `烤${raw} ×1（饱食+${cooked?.hunger || 30}）`;
-      a1.onclick = () => { if (G.craft(state, "烤" + raw).ok) { sfx.sizzle(); puff(new THREE.Vector3(world.camp.x, heightAt(world.camp.x, world.camp.z) + 0.8, world.camp.z), 0xffc070, 10, 0.4, 1.4, 0.4, 1, true); toast(`烤好了烤${raw}（饱食+${cooked?.hunger || 30}），去行囊里吃！`); save(); updateHUD(); } };
+      const cookedName = "烤" + raw, cooked = G.ITEMS[cookedName], rawN = state.inv[raw] || 0;
+      a1.hidden = false; a1.disabled = false;
+      a1.textContent = rawN > 1 ? `全烤${raw} ×${rawN}（饱食+${cooked?.hunger || 30}）` : `烤${raw} ×1（饱食+${cooked?.hunger || 30}）`;
+      a1.onclick = () => {
+        const res = rawN > 1 ? G.craftAll(state, cookedName) : G.craft(state, cookedName);
+        if (res.ok) {
+          const gotN = (res.got && res.got[cookedName]) || res.count || 1;
+          sfx.sizzle(); puff(new THREE.Vector3(world.camp.x, heightAt(world.camp.x, world.camp.z) + 0.8, world.camp.z), 0xffc070, 12, 0.45, 1.4, 0.4, 1, true);
+          toast(`烤好了 ${cookedName} ×${gotN}（饱食+${cooked?.hunger || 30}），去行囊里吃！`); save(); updateHUD();
+        }
+      };
     } else if (canCoat) {
       a1.hidden = false; a1.disabled = false; a1.textContent = "缝制皮毛大衣";
       a1.onclick = () => { if (G.craft(state, "皮毛大衣").ok) { sfx.magic(); bigTag("皮毛大衣做好了！", "暖烘烘的仙衣上身，体力与饱食消耗大幅减缓"); save(); updateHUD(); } };
@@ -674,6 +720,7 @@ function refreshActions() {
     }
     a2.hidden = false; a2.textContent = player.resting ? "起身" : "烤火歇一会";
     a2.onclick = () => { player.resting = !player.resting; toast(player.resting ? "坐在火边歇着，体力回得快" : "起来干活"); };
+    if (a3 && hasBed) { a3.hidden = false; a3.disabled = sleeping; a3.textContent = "睡到天亮"; a3.onclick = doSleepToDawn; }
   }
 }
 
@@ -738,6 +785,7 @@ function updatePlayer(dt) {
   // 键盘：W/S 前后，A/D 转身（镜头一直在背后）
   const kf = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const kt = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
+  if (sleeping) { player.speed = 0; c.update(dt, 0, false); return; }
   if (player.busy) {
     player.busy -= dt;
     nodes.shake(player.busyNode, performance.now() / 1000);
@@ -751,14 +799,14 @@ function updatePlayer(dt) {
     if (player.busy <= 0) { player.busy = 0; finishGather(player.busyNode); }
   } else if (kf || kt) {
     if (!$("help").hidden) show("help", false);
-    player.target = null; player.task = null; player.resting = false;
+    player.target = null; player.task = null; player.path = []; player.resting = false;
     player.h += kt * dt * 2.4;
     if (kf) { moveDir = fwd(player.h).multiplyScalar(kf); speed = kf > 0 ? (run ? 5.4 : 3.4) : 1.8; }
     cam.manual = Math.min(cam.manual, 0.3);
   } else if (joy.mag > 0) {
     // 摇杆：方向相对镜头。推上=往镜头前方走，左右=横着走（人转过去），松手就停；推满=跑
     if (!$("help").hidden) show("help", false);
-    player.target = null; player.task = null; player.resting = false;
+    player.target = null; player.task = null; player.path = []; player.resting = false;
     const [mx, mz] = joyWorldDir(cam.yaw, joy.x, joy.y);
     player.h += angDiff(player.h, Math.atan2(mx, mz)) * Math.min(1, dt * 12);
     moveDir = new THREE.Vector3(mx, 0, mz); speed = joySpeed(joy.mag);
@@ -766,34 +814,43 @@ function updatePlayer(dt) {
     let goal = player.target;
     if (player.task?.node) {
       const n = player.task.node;
-      if (!n.alive || n.cool) player.task = null;
+      if (!n.alive || n.cool) { player.task = null; player.path = []; }
       else {
         const d = Math.hypot(n.x - player.x, n.z - player.z);
-        if (d < n.r + 0.75) { player.task = null; startGather(n); }
+        if (d < n.r + 0.75) { player.task = null; player.path = []; startGather(n); }
         else goal = { x: n.x, z: n.z, stop: n.r + 0.6 };
       }
     } else if (player.task?.site) {
       const name = player.task.site, sp = sitePos(name), d = Math.hypot(sp.x - player.x, sp.z - player.z);
       const stop = name === "木屋" ? 4.2 : name === "仙灯" ? 1.5 : 3;
-      if (d < stop + 0.3) { player.task = null; player.h = Math.atan2(sp.x - player.x, sp.z - player.z); siteAction(name, false); }
+      if (d < stop + 0.3) { player.task = null; player.path = []; player.h = Math.atan2(sp.x - player.x, sp.z - player.z); siteAction(name, false); }
       else goal = { x: sp.x, z: sp.z, stop };
     } else if (player.task?.camp) {
       const d = Math.hypot(world.camp.x - player.x, world.camp.z - player.z);
-      if (d < 2.2) { player.task = null; player.h = Math.atan2(world.camp.x - player.x, world.camp.z - player.z); refreshActions(); campAction(false); }
+      if (d < 2.2) { player.task = null; player.path = []; player.h = Math.atan2(world.camp.x - player.x, world.camp.z - player.z); refreshActions(); campAction(false); }
       else goal = { x: world.camp.x, z: world.camp.z, stop: 2 };
     }
     // 按住地面一直走
     if (!joyEnabled && ptr.id !== null && !ptr.drag && cam.mode === "play" && performance.now() - ptr.t0 > 260 && !player.task) {
-      ptr.hold = true; setNDC(ptr.lx, ptr.ly); const g = pickGround(); if (g && walkable(g.x, g.z)) { player.target = goal = { x: g.x, z: g.z }; }
+      ptr.hold = true; setNDC(ptr.lx, ptr.ly); const g = pickGround(); if (g && walkable(g.x, g.z)) { player.path = []; player.target = goal = { x: g.x, z: g.z }; }
     }
     if (goal) {
-      const dx = goal.x - player.x, dz = goal.z - player.z, d = Math.hypot(dx, dz);
-      if (d < (goal.stop || 0.15)) { if (goal === player.target) player.target = null; }
-      else {
+      // 若有 A* 航点，沿避障折线逐点推进
+      while (player.path.length > 1 && Math.hypot(player.path[0].x - player.x, player.path[0].z - player.z) < 0.42) player.path.shift();
+      const steer = player.path.length ? player.path[0] : goal;
+      const finalD = Math.hypot(goal.x - player.x, goal.z - player.z);
+      const stepD = Math.hypot(steer.x - player.x, steer.z - player.z);
+      if (finalD < (goal.stop || 0.15)) {
+        if (goal === player.target) player.target = null;
+        player.path = [];
+      } else if (player.path.length === 1 && stepD < 0.25) {
+        player.path.shift();
+      } else {
+        const dx = steer.x - player.x, dz = steer.z - player.z;
         const want = Math.atan2(dx, dz);
         player.h += angDiff(player.h, want) * Math.min(1, dt * 10);
         const turnOk = Math.abs(angDiff(player.h, want)) < 1.2;
-        moveDir = fwd(player.h); speed = turnOk ? Math.min(run || d > 12 ? 4.6 : 3.4, d * 3) : 0.6;
+        moveDir = fwd(player.h); speed = turnOk ? Math.min(run || finalD > 12 ? 4.6 : 3.4, Math.max(1.2, finalD * 3)) : 0.6;
         player.resting = false;
       }
     }
@@ -812,13 +869,15 @@ function updatePlayer(dt) {
     if (walkable(nx, nz)) { player.x = nx; player.z = nz; }
     else if (walkable(nx, player.z)) player.x = nx;
     else if (walkable(player.x, nz)) player.z = nz;
-    else { speed = 0; player.target = null; }
+    else { speed = 0; player.target = null; player.path = []; }
   } else speed = 0;
   player.speed = speed;
-  // 贴地（踩在地形、拱桥桥面或凉亭石台上；涉水时踩在水底）
+  // 贴地（踩在地形、拱桥桥面或凉亭石台上；涉水时踩在水底；歇息时轻坐下）
   const gy = groundHeightAt(player.x, player.z);
   player.y += (gy - player.y) * Math.min(1, dt * 16);
-  c.root.position.set(player.x, player.y, player.z);
+  const wantDrop = player.resting && speed < 0.05 ? 0.24 : 0;
+  player.restDrop += (wantDrop - player.restDrop) * Math.min(1, dt * 6);
+  c.root.position.set(player.x, player.y - player.restDrop, player.z);
   c.root.rotation.y = player.h;
   const prevPhase = c.phase;
   c.update(dt, speed, wading);
@@ -842,7 +901,7 @@ function updatePlayer(dt) {
 // ---------- 小地图、大地图、目标 ----------
 const mini = $("miniMap"), bigMap = $("bigMapCv");
 let mapTarget = null; // {zone, x, z}
-let miniT = 0;
+let miniT = 0, arrowRot = 0;
 function setTarget(zone) {
   if (!zone || (mapTarget && mapTarget.zone === zone)) { mapTarget = null; beacon.visible = false; toast("取消了目标"); }
   else {
@@ -895,7 +954,8 @@ function updateMiniAndGoal(dt) {
     else {
       ar.hidden = false;
       const rel = Math.atan2(mapTarget.x - player.x, mapTarget.z - player.z) - cam.yaw; // 相对镜头前方
-      ar.querySelector("i").style.transform = `rotate(${(-rel).toFixed(3)}rad)`;
+      arrowRot += angDiff(arrowRot, -rel) * Math.min(1, dt * 10);
+      ar.querySelector("i").style.transform = `rotate(${arrowRot.toFixed(3)}rad)`;
       ar.querySelector("span").textContent = `${mapTarget.zone} · ${bearingWord(player.x, player.z, mapTarget.x, mapTarget.z)} ${Math.round(d)}米`;
     }
   } else ar.hidden = true;
@@ -954,6 +1014,7 @@ function frame(now) {
     $("bossHpTxt").textContent = `${Math.ceil(qRes.bossHud.hp)} / ${qRes.bossHud.maxHp}`;
   } else if (bb) bb.hidden = true;
   if (qRes.sailing) {
+    player.path = []; player.restDrop = 0;
     quest.updateDeckMovement(rawDt, player, keys, joy);
     player.char.root.position.set(player.x, player.y, player.z);
     player.char.root.rotation.y = player.h;
@@ -1034,7 +1095,7 @@ function frame(now) {
     tickMusic(rawDt, zoneAt(player.x, player.z), G.isNight(state.time));
     chirpT -= dt; if (chirpT < 0) { chirpT = 2 + Math.random() * 5; if (inland(player.x, player.z) > 18 && !G.isNight(state.time)) sfx.chirp(); }
   } else setLabels([]);
-  const timeOfDay = state && cam.mode === "play" ? state.time : 0.36;
+  const timeOfDay = state && cam.mode === "play" ? state.time : 0.33;
   // 区域气氛慢慢过渡
   const mz = MOODS[cam.mode === "play" ? zoneAt(player.x, player.z) : "海滩"], km = 1 - Math.exp(-dt * 1.5);
   mood.near += (mz.near - mood.near) * km; mood.far += (mz.far - mood.far) * km; mood.tk += (mz.tk - mood.tk) * km; mood.light += (mz.light - mood.light) * km;
@@ -1055,10 +1116,10 @@ function frame(now) {
   }
 }
 
-function save() { if (state) { state.pos = { x: player.x, z: player.z, h: player.h }; state.built = { ...state.built }; localStorage.setItem(G.SAVE_KEY, G.serialize(state)); } }
+function save() { if (state) { state.pos = { x: player.x, z: player.z, h: player.h }; state.built = { ...state.built }; storage.write(state); } }
 
 function doFaint() {
-  faint = true; player.target = null; player.task = null;
+  faint = true; player.target = null; player.task = null; player.path = [];
   const f = $("fade"); f.classList.add("dark", "on");
   setTimeout(() => {
     state.stats = { hunger: 45, thirst: 45, stamina: 60 }; state.day += 1; state.time = 0.27;
@@ -1095,7 +1156,7 @@ $("btnNew").onclick = () => { initAudio(); sfx.click(); show("title", false); sh
 $("btnCont").onclick = () => { initAudio(); sfx.click(); show("title", false); startPlay(true); };
 document.querySelectorAll(".qbtn").forEach((b) => {
   b.classList.toggle("on", b.dataset.q === quality);
-  b.onclick = () => { if (b.dataset.q === quality) return; localStorage.setItem(QKEY, b.dataset.q); location.reload(); };
+  b.onclick = () => { if (b.dataset.q === quality) return; storage.set(QKEY, b.dataset.q); location.reload(); };
 });
 
 const STORY = ["蟠桃宴散，八仙醉中误闯天规，神力被贬。", "一阵狂风，把" + "{name}" + "卷下云头……", "醒来时，脚下是一座没有人的荒岛。", "先生一堆篝火，再搭棚子，最后在海边盖一座小木屋吧！"];
@@ -1103,7 +1164,7 @@ let intro = null;
 $("btnGo").onclick = () => {
   sfx.click(); show("select", false);
   state = G.newState(selName); state.seed = seed;
-  localStorage.setItem(G.SAVE_KEY, G.serialize(state));
+  storage.write(state);
   // 从天上落下
   player.x = SPAWN.x; player.z = SPAWN.z; player.h = SPAWN.h; player.y = heightAt(player.x, player.z) + 26;
   player.char.root.rotation.y = player.h;
@@ -1165,7 +1226,7 @@ function startPlay(cont) {
   if (!cont) {
     bigTag("神剑在手 · 决战杨戬", "补满饱腹、水分、体力，去海滩东侧击败二郎神救出众仙！");
     setTimeout(() => show("help", true), 1200);
-  } else toast("欢迎回来，" + state.character);
+  } else toast(loadedSave.damaged ? "上次存档有损坏，已自动恢复备份进度 · 欢迎回来，" + state.character : "欢迎回来，" + state.character);
 }
 
 // ---------- 启动 ----------
@@ -1175,7 +1236,7 @@ player.y = heightAt(player.x, player.z); player.char.root.position.set(player.x,
 cam.pos.set(0, 8, 50); cam.look.set(0, 3, 0);
 requestAnimationFrame((t) => { last = t; frame(t); });
 setTimeout(() => { show("loading", false); show("title", true); }, 50);
-window.__game = { state: () => state, player, cam, nodes, world, animals, treasures, quest, THREE, renderer, tapAt, moveTo, goGather, quality, joy, env: { status: env.status, missing: env.missing }, joyEnabled: () => joyEnabled,
+window.__game = { state: () => state, player, cam, nodes, world, animals, treasures, quest, storage, nav, THREE, renderer, tapAt, moveTo, goGather, quality, joy, env: { status: env.status, missing: env.missing }, joyEnabled: () => joyEnabled,
   openBag, openBigMap, setTarget, siteAction, victory, save, castTreasure: () => treasures.cast(state, player, nodes, animals),
   skipIntro: () => { if (intro) { intro.t = 99; intro.line = STORY.length; if (intro.landed) intro.landT = 99; } } };
 $("btnVicOk").onclick = () => { sfx.click(); quest.resetFromSailing(player); cam.dist = isTouch ? 5.6 : 5.2; const v = $("victory"); v.classList.remove("on"); setTimeout(() => (v.hidden = true), 400); bigTag("继续探索仙岛", "随时可以重游桃林、竹海、山洞与营地！"); };
